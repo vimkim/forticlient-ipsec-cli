@@ -1,110 +1,132 @@
-English | [한국어](README.ko.md)
+<p align="right">
+  <strong>한국어</strong> · <a href="README.en.md">English</a>
+</p>
 
-# forticlient-ipsec-cli
+<p align="center">
+  <img src="./assets/readme/hero.svg" width="100%" alt="forticlient-ipsec-cli — FortiClient GUI 없이 터미널에서 제어하는 Windows IKEv2 IPsec VPN 자동화 CLI">
+</p>
 
-A headless Windows CLI wrapper for FortiClient IKEv2 IPsec VPN built with Python (`uv` + `just`). Instead of opening the FortiClient Electron GUI (`FortiClient.exe` / `FortiGui.exe`), it controls FortiClient's official **IPsec COM Automation API (`FortiClient.VPN` / `fccomintdll.dll`)** directly from your terminal.
+<p align="center">
+  FortiClient Electron GUI(<code>FortiClient.exe</code>)를 띄우지 않고 공식 <strong>IPsec COM 자동화 API (<code>FortiClient.VPN</code>)</strong>를 통해 터미널에서 IKEv2 IPsec VPN을 연결·종료·진단하는 Windows 네이티브 CLI입니다.<br>
+  <a href="#빠른-시작-최초-1회-설정">빠른 시작</a> · <a href="#일상-사용-명령">주요 명령</a> · <a href="#환경-변수-설정-env">환경 설정</a> · <a href="#문제-해결--wsl2">문제 해결</a>
+</p>
 
-## Why This Exists
+---
 
-- **Windows built-in IKEv2 limitation**: The native Windows IKEv2 client (`IKEEXT`) only supports server certificate + EAP and does not support **Preshared Key (PSK) + EAP** authentication commonly required by FortiGate IPsec VPN gateways.
-- **Headless COM control**: FortiClient provides an official IPsec COM automation interface (`FortiClient.VPN` / `FCCOMInt.XVPN`). Once a tunnel profile is registered, you can connect, disconnect, and inspect tunnel state from a standard non-elevated terminal without launching the GUI.
+## 왜 이 도구가 필요한가?
 
-## Quick Start (First-Time Setup)
+<p align="center">
+  <img src="./assets/readme/how-it-works.svg" width="100%" alt="동작 구조 — FortiClient.exe와 FortiTray.exe를 생략하고 터미널 CLI에서 FortiClient.VPN COM API와 FA_Scheduler 서비스를 거쳐 IPsec 터널을 연결하는 흐름">
+</p>
 
-Even on a fresh Windows PC with no FortiClient tunnel configured yet, you do not need to open the FortiClient GUI.
+- **Windows 기본 IKEv2 클라이언트의 한계**: Windows 내장 IKEv2(`IKEEXT`)는 서버 인증서 + EAP만 지원하며, FortiGate 등에서 흔히 쓰는 **사전 공유 키(PSK) + EAP** 인증을 지원하지 않습니다.
+- **GUI·상시 관리자 권한 없는 일상 제어**: FortiClient의 공식 COM 인터페이스(`FortiClient.VPN` / `fccomintdll.dll`)는 백그라운드 서비스(`FA_Scheduler`)와 직접 통신합니다. 최초 1회 프로파일이 등록되면 이후부터는 GUI나 UAC 승인 창 없이 일반 터미널에서 바로 연결·종료할 수 있습니다.
 
-1. **Install prerequisites**
-   - Install **FortiClient VPN** (required for the `FA_Scheduler` Windows service and `fccomintdll.dll` COM registration).
-   - Install `uv` and `just`:
-     ```powershell
-     winget install astral-sh.uv Casey.Just
-     ```
+## 빠른 시작 (최초 1회 설정)
 
-2. **Clone the repository and configure `.env`**
+> **사전 요구사항**: Windows 환경에 **FortiClient VPN**(`FA_Scheduler` 서비스 및 COM 등록용)과 `uv`, `just`가 필요합니다.
+
+1. **`uv`와 `just` 설치**
+   ```powershell
+   winget install astral-sh.uv Casey.Just
+   ```
+
+2. **저장소 클론 및 `.env` 설정**
    ```powershell
    git clone https://github.com/vimkim/forticlient-ipsec-cli.git
    cd forticlient-ipsec-cli
    Copy-Item .env.example .env
    ```
-   Fill in `VPN_CONNECTION_NAME`, `VPN_GATEWAY`, and `PRESHARED_KEY` in `.env` with your VPN gateway details. For **FortiClient 7.4 IKEv2 EAP** headless `just up`, also set `VPN_USERNAME` and `VPN_PASSWORD` so `FCConfig.exe` stores encrypted saved credentials (`SavePass=1`) during profile import (or check **Save Password** once in FortiClient GUI).
+   `.env`에 `VPN_CONNECTION_NAME`, `VPN_GATEWAY`, `PRESHARED_KEY`를 입력합니다. **FortiClient 7.4 IKEv2 EAP** 환경에서 GUI 없이 `just up`을 사용하려면 `VPN_USERNAME`, `VPN_PASSWORD`도 함께 입력해 프로파일 임포트 시 암호화된 자격증명(`SavePass=1`)이 저장되도록 하세요(또는 FortiClient GUI에서 **Save Password**를 체크해 1회 연결).
 
-3. **Sync dependencies and connect**
+3. **의존성 동기화 및 첫 연결**
    ```powershell
    just sync
    just up
    ```
-   - If the target profile does not exist in FortiClient yet, `just up` automatically generates a FortiClient XML profile from `.env` and triggers **one UAC elevation prompt** to register it via `FCConfig.exe`.
-   - **From the second run onward, no UAC prompt or GUI is needed**—just use `just up`, `just down`, and `just status`.
+   - PC에 해당 프로파일이 아직 없으면 `just up`이 `.env`로부터 FortiClient XML을 자동 생성하고 **UAC 관리자 승인 창을 1회** 띄워 `FCConfig.exe`로 등록한 뒤 곧바로 연결합니다.
+   - **두 번째 실행부터는 UAC나 GUI 없이** `just up` · `just down` · `just status`만 사용하면 됩니다.
 
-4. **(Optional) Disable FortiClient Tray autostart**
-   - Disable **FortiClient Tray** in `Task Manager → Startup apps` if you want a pure CLI workflow using only `FA_Scheduler` + `just`.
+4. **(선택) FortiClient 트레이 자동 실행 끄기**
+   - `작업 관리자 → 시작 앱`에서 **FortiClient Tray**를 비활성화하면 트레이 상주 없이 `FA_Scheduler` + `just`만으로 깔끔하게 운용할 수 있습니다.
 
-## Alternative Profile Import / Export
+## 일상 사용 명령
 
-If your FortiClient build does not accept a plaintext `PRESHARED_KEY` during XML import, an administrator or existing setup can export a working profile once and distribute it securely:
+모든 명령은 `just --choose`로 대화형 선택이 가능합니다.
+
+| 명령 | 설명 |
+| --- | --- |
+| `just up` | GUI 없이 IPsec VPN 연결 (프로파일 미등록 시 자동 임포트) |
+| `just up-otp` | 비밀번호 뒤에 붙일 OTP 코드를 입력받아 연결 |
+| `just up-saved` | 대화형 프롬프트 없이 `.env` 또는 저장된 자격증명으로 연결 |
+| `just down` | 활성 IPsec VPN 터널 종료 |
+| `just status` | COM 연결 상태(`IsConnected`, `GetRemainingKeyLife`), 가상 어댑터 IPv4, 라우트, DNS 확인 |
+| `just list` | 등록된 FortiClient IPsec 터널 목록 조회 |
+| `just doctor` | FortiClient 설치, `FA_Scheduler` 서비스, COM API, 가상 어댑터, DNS, `.env` 일괄 진단 |
+| `just logs` / `just logs-follow` | `FortiClient\logs\trace\` 최신 IPsec/IKE 로그 조회 및 실시간 추적 |
+| `just setup` / `just setup-import` | 준비 상태 확인 및 `.env` 기반 XML 프로파일 자동/강제 임포트 |
+| `just show-config` / `just show-config-xml` | 비밀값이 마스킹된 설정 요약 및 `FCConfig` XML 미리보기 |
+
+## 환경 변수 설정 (`.env`)
+
+### 필수 / 주요 변수
+
+| 변수 | 기본값 | 설명 |
+| --- | --- | --- |
+| `VPN_CONNECTION_NAME` | `vpn_ipsec` | 대상 FortiClient IPsec 터널 프로파일 이름 |
+| `VPN_GATEWAY` | _(XML 임포트 시 필수)_ | VPN 게이트웨이 호스트명 또는 IP |
+| `PRESHARED_KEY` | _(XML 임포트 시 필수)_ | IKEv2 사전 공유 키 (`VPN_PSK` 별칭 지원) |
+| `VPN_USERNAME` / `VPN_PASSWORD` | _(대화형 입력)_ | 인증 계정 정보 (`VPN_USER` / `VPN_PASS` 별칭 지원, FortiClient 7.4 헤드리스 연결 시 권장) |
+
+<details>
+<summary>고급 IKE/ESP·연결 옵션 전체 보기</summary>
+
+| 변수 | 기본값 | 설명 |
+| --- | --- | --- |
+| `FORTICLIENT_PSK_ENC` | _(비어 있음)_ | Export한 FortiClient XML의 암호화된 `Enc ...` PSK |
+| `VPN_PROFILE_FILE` | _(비어 있음)_ | Export한 FortiClient `.xml` / `.conf` 프로파일 경로 |
+| `VPN_PROFILE_PASSWORD` | _(비어 있음)_ | 암호화된 프로파일 import/export용 비밀번호 |
+| `VPN_IKE_PROPOSALS` | `aes256-sha256-modp2048` | Phase 1 IKE 암호 스위트 제안 |
+| `VPN_ESP_PROPOSALS` | `aes256-sha256-modp2048` | Phase 2 IPsec/ESP 암호 스위트 제안 |
+| `VPN_IKE_REKEY_TIME` | `86400` | Phase 1 키 수명 (초) |
+| `VPN_ESP_REKEY_TIME` | `43200` | Phase 2 키 수명 (초) |
+| `VPN_DH_GROUP` | `14` | Diffie-Hellman 그룹 번호 |
+| `VPN_DPD` | `true` | Dead Peer Detection 활성화 여부 |
+| `VPN_TIMEOUT` | `30` | 연결 대기 타임아웃 (초) |
+| `VPN_PROMPT_OTP` | `false` | 비밀번호 뒤에 붙일 OTP 코드 입력 프롬프트 항상 표시 |
+| `VPN_SAVE_PASSWORD` | `false` | `SendXAuthResponse` 호출 시 `save_password` 플래그 전달 |
+| `FORTICLIENT_DIR` | `C:\Program Files\Fortinet\FortiClient` | FortiClient 설치 경로 |
+
+</details>
+
+<details>
+<summary>대안 프로파일 Import / Export (평문 PSK 미지원 빌드용)</summary>
+
+특정 FortiClient 빌드에서 평문 `PRESHARED_KEY` import가 정상 반영되지 않는 경우, 동작하는 PC에서 프로파일을 1회 export하여 보안 채널로 전달해 등록할 수 있습니다.
 
 ```powershell
-# Export existing FortiClient VPN profile (contains secrets; share only via secure channels)
+# 기존 PC에서 프로파일 export (비밀값이 포함되므로 반드시 보안 채널로만 공유)
 just setup --export-profile .\vpn_ipsec.xml
 ```
 
-Other users can then configure `.env` with either:
-- `VPN_PROFILE_FILE=C:\path\to\vpn_ipsec.xml` (and optional `VPN_PROFILE_PASSWORD=...`), or
-- `FORTICLIENT_PSK_ENC=Enc ...` copied from the exported XML `<preshared_key>` element.
+전달받은 PC의 `.env`에 아래 중 하나를 설정한 뒤 `just up` 또는 `just setup-import`를 실행하세요:
+- `VPN_PROFILE_FILE=C:\path\to\vpn_ipsec.xml` (필요 시 `VPN_PROFILE_PASSWORD=...` 포함)
+- export된 XML의 `<preshared_key>` 값을 복사한 `FORTICLIENT_PSK_ENC=Enc ...`
 
-Then run `just up` or `just setup-import` to register the profile automatically.
+</details>
 
-## Daily Commands
+## 문제 해결 & WSL2
 
-All recipes support interactive selection via `just --choose`:
-
-- `just sync` — Sync Python dependencies with `uv sync`
-- `just setup` / `just setup-import` — Check service/profile readiness and auto-import or force re-import the XML profile
-- `just doctor` — Check FortiClient installation, `FA_Scheduler` service, COM API, virtual adapter, DNS resolution, and `.env`
-- `just list` — List configured FortiClient IPsec tunnels
-- `just up` / `just up-otp` / `just up-saved` — Connect headlessly (with optional OTP prompt or non-interactive credentials)
-- `just down` — Disconnect the active IPsec tunnel
-- `just status` — Show COM status (`IsConnected`, `GetRemainingKeyLife`), `Fortinet Virtual Ethernet Adapter` IPv4, routes, and DNS
-- `just logs` / `just logs-follow` — View or tail recent `FortiClient\logs\trace\` IPsec/IKE logs
-- `just show-config` / `just show-config-xml` — Print redacted configuration summary or `FCConfig` XML preview
-- `just check` / `just lint` / `just test` / `just fmt` — Run Ruff lint/format checks and pytest unit tests
-
-## Configuration Reference (`.env`)
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `VPN_CONNECTION_NAME` | `vpn_ipsec` | Target FortiClient IPsec tunnel profile name |
-| `VPN_GATEWAY` | _(required for XML import)_ | VPN gateway hostname or IP |
-| `PRESHARED_KEY` | _(required for XML import)_ | IKEv2 preshared key (`VPN_PSK` alias supported) |
-| `VPN_USERNAME` / `VPN_PASSWORD` | _(prompted)_ | Optional credentials (`VPN_USER` / `VPN_PASS` aliases supported) |
-| `FORTICLIENT_PSK_ENC` | _(empty)_ | Pre-encrypted `Enc ...` PSK from an exported FortiClient XML |
-| `VPN_PROFILE_FILE` | _(empty)_ | Path to an exported FortiClient `.xml`/`.conf` profile |
-| `VPN_PROFILE_PASSWORD` | _(empty)_ | Password for encrypted profile import/export |
-| `VPN_IKE_PROPOSALS` | `aes256-sha256-modp2048` | Phase 1 IKE proposals |
-| `VPN_ESP_PROPOSALS` | `aes256-sha256-modp2048` | Phase 2 IPsec/ESP proposals |
-| `VPN_IKE_REKEY_TIME` | `86400` | Phase 1 key life in seconds |
-| `VPN_ESP_REKEY_TIME` | `43200` | Phase 2 key life in seconds |
-| `VPN_DH_GROUP` | `14` | Diffie-Hellman group number |
-| `VPN_DPD` | `true` | Enable Dead Peer Detection |
-| `VPN_TIMEOUT` | `30` | Connection timeout in seconds |
-| `VPN_PROMPT_OTP` | `false` | Always prompt for an OTP suffix appended to the password |
-| `VPN_SAVE_PASSWORD` | `false` | Pass `save_password` flag to `SendXAuthResponse` |
-| `FORTICLIENT_DIR` | `C:\Program Files\Fortinet\FortiClient` | FortiClient installation directory |
-
-## Troubleshooting
-
-- **FortiClient 7.4 IKEv2 EAP fails immediately with `OnDisconnect` (`Failed Unknown`)**: On FortiClient 7.4 IKEv2 EAP, headless COM `Connect()` requires saved credentials (`SavePass=1`) in the FortiClient profile (`OnXAuthRequest` is not fired when credentials are unsaved). Either add `VPN_USERNAME` + `VPN_PASSWORD` to `.env` and run `just setup-import`, or connect once in FortiClient GUI with **Save Password** checked (afterward, `just up` / `just down` work without GUI or prompts).
-- **`OnXAuthRequest` vs `FortiTray.exe` popup**: Depending on your FortiClient profile or gateway settings, `FortiTray.exe` may intercept the IKEv2 EAP credential prompt instead of triggering the `OnXAuthRequest` COM callback. Run `just logs` to inspect `ipsec.exe_FortiAuth.log` and `FortiIKE_1.log`.
-- **Invoking from WSL2**: Windows COM automation can only bind from native Windows Python. From a WSL2 shell, call it via PowerShell:
+- **FortiClient 7.4 IKEv2 EAP 연결 직후 `OnDisconnect` (`Failed Unknown`) 종료**: 자격증명이 저장되어 있지 않으면(`SavePass=0`) 헤드리스 COM `Connect()` 시 `OnXAuthRequest`가 호출되지 않고 즉시 종료됩니다. `.env`에 `VPN_USERNAME`과 `VPN_PASSWORD`를 넣고 `just setup-import`를 실행하거나, FortiClient GUI에서 **Save Password**를 체크해 1회만 연결하세요.
+- **COM `OnXAuthRequest` 대신 `FortiTray.exe` 인증 팝업이 뜰 때**: 프로파일 또는 게이트웨이 설정에 따라 `FortiTray.exe`가 EAP 인증 프롬프트를 가로챌 수 있습니다. `just logs`로 `ipsec.exe_FortiAuth.log`와 `FortiIKE_1.log`를 확인하세요.
+- **WSL2에서 호출하기**: Windows COM 객체는 Windows 네이티브 Python에서만 바인딩됩니다. WSL2 셸에서는 PowerShell을 통해 호출하세요.
   ```bash
   powershell.exe -Command "cd C:\path\to\forticlient-ipsec-cli; just status"
   ```
 
-## Security & Privacy Note
+## 보안 주의사항 및 라이선스
 
-- **Never commit `.env` or exported XML profiles** (`.env` is gitignored, and `just show-config` / `just show-config-xml` redact secrets).
-- Before pasting output from `just doctor`, `just status`, or `just logs` into public GitHub issues or PRs, **redact real gateway hostnames/IPs, internal routes, DNS servers, and usernames**.
+- **`.env` 파일과 export한 XML 프로파일을 절대 커밋하지 마세요.** (`.env`는 `.gitignore`로 제외되며 `just show-config` / `just show-config-xml`은 비밀값을 마스킹합니다.)
+- 공개 GitHub Issue나 PR에 `just doctor`, `just status`, `just logs` 출력을 공유할 때는 **실제 게이트웨이 호스트명/IP, 내부 라우트 대역, DNS 서버 IP, 사용자 계정을 반드시 마스킹**하세요.
 
-## License
-
-This project is licensed under the [MIT License](LICENSE).
+이 프로젝트는 [MIT License](LICENSE)를 따릅니다.

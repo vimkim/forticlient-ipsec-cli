@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="370" viewBox="0 0 1200 370"
+     role="img" aria-labelledby="title desc">
+  <title id="title">How It Works — Direct Headless COM Control Path</title>
+  <desc id="desc">Four-step architecture showing how forticlient-ipsec-cli bypasses FortiClient Electron GUI and tray processes to control IKEv2 IPsec tunnels via FortiClient.VPN COM API and FA_Scheduler.</desc>
+
+  <!-- Outer dark canvas -->
+  <rect width="1200" height="370" rx="20" fill="#0B0F14"/>
+  <rect x="1" y="1" width="1198" height="368" rx="19" fill="none" stroke="#1E293B" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="52" y="48"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="22" font-weight="700" fill="#F1F5F9">How It Works — Direct Headless COM Control Path</text>
+
+  <!-- Bypassed GUI comparison strip -->
+  <g id="bypassed-gui">
+    <rect x="52" y="70" width="1096" height="50" rx="10" fill="#10151C" stroke="#334155" stroke-width="1.25" stroke-dasharray="6 5"/>
+    <rect x="68" y="81" width="28" height="28" rx="6" fill="#2D141C" stroke="#E11D48" stroke-width="1"/>
+    <path d="M77 90 L87 100 M87 90 L77 100" stroke="#E11D48" stroke-width="2.2" stroke-linecap="round"/>
+    <text x="110" y="101"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="18" font-weight="500" fill="#94A3B8">Bypassed: <tspan font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace" fill="#CBD5E1">FortiClient.exe / FortiTray.exe</tspan> (no heavy Electron GUI or tray popup required)</text>
+  </g>
+
+  <!-- 4-node horizontal flow -->
+  <g id="active-flow">
+    <!-- Node 1: Terminal CLI -->
+    <g transform="translate(52 146)">
+      <rect width="244" height="134" rx="12" fill="#131A22" stroke="#243040" stroke-width="1.5"/>
+      <rect x="18" y="18" width="36" height="24" rx="6" fill="#0F293A"/>
+      <text x="36" y="35" text-anchor="middle"
+            font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+            font-size="16" font-weight="700" fill="#38BDF8">01</text>
+      <text x="64" y="36"
+            font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+            font-size="20" font-weight="700" fill="#F1F5F9">Terminal CLI</text>
+      <text x="18" y="78"
+            font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+            font-size="18" font-weight="600" fill="#38BDF8">just up / down</text>
+      <text x="18" y="110"
+            font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+            font-size="18" fill="#94A3B8">Non-elevated pwsh</text>
+    </g>
+
+    <!-- Arrow 1 -> 2 -->
+    <line x1="296" y1="213" x2="328" y2="213" stroke="#38BDF8" stroke-width="2.5"/>
+    <path d="M323 206 L333 213 L323 220" fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Node 2: Official COM API -->
+    <g transform="translate(336 146)">
+      <rect width="244" height="134" rx="12" fill="#131A22" stroke="#243040" stroke-width="1.5"/>
+      <rect x="18" y="18" width="36" height="24" rx="6" fill="#0F293A"/>
+      <text x="36" y="35" text-anchor="middle"
+            font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+            font-size="16" font-weight="700" fill="#38BDF8">02</text>
+      <text x="64" y="36"
+            font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+            font-size="20" font-weight="700" fill="#F1F5F9">Official COM API</text>
+      <text x="18" y="78"
+            font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+            font-size="18" font-weight="600" fill="#38BDF8">FortiClient.VPN</text>
+      <text x="18" y="110"
+            font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+            font-size="18" fill="#94A3B8">fccomintdll.dll</text>
+    </g>
+
+    <!-- Arrow 2 -> 3 -->
+    <line x1="580" y1="213" x2="612" y2="213" stroke="#38BDF8" stroke-width="2.5"/>
+    <path d="M607 206 L617 213 L607 220" fill="none" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Node 3: Windows Service -->
+    <g transform="translate(620 146)">
+      <rect width="244" height="134" rx="12" fill="#131A22" stroke="#243040" stroke-width="1.5"/>
+      <rect x="18" y="18" width="36" height="24" rx="6" fill="#0F293A"/>
+      <text x="36" y="35" text-anchor="middle"
+            font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+            font-size="16" font-weight="700" fill="#38BDF8">03</text>
+      <text x="64" y="36"
+            font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+            font-size="20" font-weight="700" fill="#F1F5F9">Windows Service</text>
+      <text x="18" y="78"
+            font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+            font-size="18" font-weight="600" fill="#38BDF8">FA_Scheduler</text>
+      <text x="18" y="110"
+            font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+            font-size="18" fill="#94A3B8">IKEv2 PSK + EAP</text>
+    </g>
+
+    <!-- Arrow 3 -> 4 -->
+    <line x1="864" y1="213" x2="896" y2="213" stroke="#10B981" stroke-width="2.5"/>
+    <path d="M891 206 L901 213 L891 220" fill="none" stroke="#10B981" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Node 4: Active IPsec Tunnel -->
+    <g transform="translate(904 146)">
+      <rect width="244" height="134" rx="12" fill="#131A22" stroke="#10B981" stroke-width="1.5"/>
+      <rect x="18" y="18" width="36" height="24" rx="6" fill="#0D2B24"/>
+      <text x="36" y="35" text-anchor="middle"
+            font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+            font-size="16" font-weight="700" fill="#10B981">04</text>
+      <text x="64" y="36"
+            font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+            font-size="20" font-weight="700" fill="#F1F5F9">IPsec Tunnel Up</text>
+      <circle cx="24" cy="72" r="4.5" fill="#10B981"/>
+      <text x="37" y="78"
+            font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+            font-size="18" font-weight="700" fill="#10B981">Connected</text>
+      <text x="18" y="110"
+            font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+            font-size="18" fill="#CBD5E1">Adapter · Routes · DNS</text>
+    </g>
+  </g>
+
+  <!-- Bottom onboarding footnote -->
+  <line x1="52" y1="306" x2="1148" y2="306" stroke="#1E293B" stroke-width="1.25"/>
+  <text x="52" y="336"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+        font-size="18" fill="#94A3B8">First run only: <tspan font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace" fill="#CBD5E1">.env → FCConfig.exe</tspan> (1x UAC) auto-imports profile  ·  Zero UAC or GUI from run #2 onward</text>
+</svg>

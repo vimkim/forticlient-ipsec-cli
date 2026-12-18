@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="380" viewBox="0 0 1200 380"
+     role="img" aria-labelledby="title desc">
+  <title id="title">forticlient-ipsec-cli — Windows Headless IPsec VPN CLI</title>
+  <desc id="desc">Overview of forticlient-ipsec-cli controlling FortiClient IKEv2 IPsec VPN from the Windows terminal via COM API with terminal output proof.</desc>
+
+  <defs>
+    <clipPath id="term-clip">
+      <rect x="624" y="40" width="524" height="300" rx="14"/>
+    </clipPath>
+  </defs>
+
+  <!-- Outer dark canvas -->
+  <rect width="1200" height="380" rx="20" fill="#0B0F14"/>
+  <rect x="1" y="1" width="1198" height="378" rx="19" fill="none" stroke="#1E293B" stroke-width="1.5"/>
+
+  <!-- Left column: Identity & concrete promise -->
+  <g id="title-block">
+    <rect x="52" y="48" width="308" height="30" rx="15" fill="#131A22" stroke="#243040" stroke-width="1.25"/>
+    <circle cx="70" cy="63" r="4.5" fill="#38BDF8"/>
+    <text x="84" y="68"
+          font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+          font-size="16" font-weight="700" letter-spacing="0.5" fill="#CBD5E1">WINDOWS HEADLESS IPSEC CLI</text>
+
+    <text x="52" y="136"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="46" font-weight="800" letter-spacing="-0.8" fill="#F1F5F9">forticlient-ipsec-cli</text>
+
+    <text x="52" y="186"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="22" font-weight="500" fill="#CBD5E1">Control FortiClient IKEv2 IPsec VPN from</text>
+    <text x="52" y="220"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+          font-size="22" font-weight="500" fill="#CBD5E1">your Windows terminal via official COM API</text>
+
+    <!-- Capability pills -->
+    <g font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace" font-size="16" font-weight="600">
+      <rect x="52" y="258" width="204" height="36" rx="8" fill="#131A22" stroke="#243040" stroke-width="1.25"/>
+      <text x="154" y="281" text-anchor="middle" fill="#38BDF8">FortiClient.VPN COM</text>
+
+      <rect x="266" y="258" width="154" height="36" rx="8" fill="#131A22" stroke="#243040" stroke-width="1.25"/>
+      <text x="343" y="281" text-anchor="middle" fill="#E2E8F0">IKEv2 PSK+EAP</text>
+
+      <rect x="430" y="258" width="176" height="36" rx="8" fill="#131A22" stroke="#243040" stroke-width="1.25"/>
+      <text x="518" y="281" text-anchor="middle" fill="#10B981">No GUI · 1x UAC</text>
+    </g>
+
+    <!-- Bottom tunnel rail motif -->
+    <circle cx="58" cy="332" r="4.5" fill="#10B981"/>
+    <line x1="72" y1="332" x2="296" y2="332" stroke="#243040" stroke-width="1.5"/>
+    <text x="310" y="337"
+          font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+          font-size="16" fill="#94A3B8">uv + just · Windows native</text>
+  </g>
+
+  <!-- Right column: Authentic terminal session proof -->
+  <g id="terminal-proof">
+    <rect x="624" y="40" width="524" height="300" rx="14" fill="#131A22"/>
+
+    <g clip-path="url(#term-clip)">
+      <rect x="624" y="40" width="524" height="44" fill="#18212C"/>
+      <line x1="624" y1="84" x2="1148" y2="84" stroke="#243040" stroke-width="1.25"/>
+    </g>
+    <rect x="624" y="40" width="524" height="300" rx="14" fill="none" stroke="#243040" stroke-width="1.5"/>
+
+    <text x="646" y="68"
+          font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+          font-size="16" font-weight="600" fill="#94A3B8">pwsh — forticlient-ipsec-cli</text>
+
+    <rect x="992" y="49" width="138" height="26" rx="13" fill="#0D2B24" stroke="#10B981" stroke-width="1"/>
+    <circle cx="1010" cy="62" r="4" fill="#10B981"/>
+    <text x="1022" y="67"
+          font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace"
+          font-size="16" font-weight="700" fill="#10B981">TUNNEL UP</text>
+
+    <g font-family="'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, Menlo, monospace" font-size="18">
+      <text x="646" y="116" font-weight="700" fill="#38BDF8">&gt; <tspan fill="#F1F5F9">just up</tspan></text>
+      <text x="646" y="146" fill="#94A3B8">Connecting `vpn_ipsec` via COM...</text>
+      <text x="646" y="176" fill="#38BDF8">  [COM] OnConnect</text>
+      <text x="646" y="208" font-weight="700" fill="#10B981">VPN connected:</text>
+      <text x="646" y="238" fill="#94A3B8">Tunnel:<tspan x="752" fill="#E2E8F0">vpn_ipsec (IKEv2)</tspan></text>
+      <text x="646" y="266" fill="#94A3B8">KeyLife:<tspan x="752" fill="#E2E8F0">43198s | Idle: False</tspan></text>
+      <text x="646" y="294" fill="#94A3B8">Adapter:<tspan x="752" fill="#E2E8F0">Fortinet Virtual (Up)</tspan></text>
+      <text x="646" y="322" fill="#94A3B8">IPv4:<tspan x="752" fill="#CBD5E1">10.200.0.10/32</tspan></text>
+    </g>
+  </g>
+</svg>
