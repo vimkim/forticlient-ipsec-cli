@@ -1,0 +1,139 @@
+"""Tests for forticlient_ipsec_cli.config."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from forticlient_ipsec_cli.config import DEFAULT_FORTICLIENT_DIR, ConfigError, load_config
+
+
+def _clear_vpn_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in (
+        "PRESHARED_KEY",
+        "VPN_PSK",
+        "VPN_USERNAME",
+        "VPN_USER",
+        "VPN_PASSWORD",
+        "VPN_PASS",
+        "VPN_GATEWAY",
+        "VPN_CONNECTION_NAME",
+        "VPN_IKE_REKEY_TIME",
+        "VPN_ESP_REKEY_TIME",
+        "VPN_DH_GROUP",
+        "VPN_DPD",
+        "VPN_TIMEOUT",
+        "VPN_PROMPT_OTP",
+        "VPN_SAVE_PASSWORD",
+        "FORTICLIENT_DIR",
+        "FORTICLIENT_PSK_ENC",
+        "VPN_PROFILE_FILE",
+        "VPN_PROFILE_PASSWORD",
+        "VPN_IKE_PROPOSALS",
+        "VPN_ESP_PROPOSALS",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+
+def test_load_config_defaults_without_env_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_vpn_env(monkeypatch)
+    cfg = load_config(tmp_path / "missing.env")
+    assert cfg.connection_name == "vpn_ipsec"
+    assert cfg.gateway == ""
+    assert cfg.preshared_key == ""
+    assert cfg.username is None
+    assert cfg.password is None
+    assert cfg.ike_rekey_time == 86400
+    assert cfg.esp_rekey_time == 43200
+    assert cfg.dh_group == 14
+    assert cfg.dpd is True
+    assert cfg.timeout == 30
+    assert cfg.prompt_otp is False
+    assert cfg.save_password is False
+    assert cfg.forticlient_dir == DEFAULT_FORTICLIENT_DIR
+
+
+def test_load_config_env_file_and_process_env_overlay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_vpn_env(monkeypatch)
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "VPN_CONNECTION_NAME=office_ipsec",
+                "VPN_GATEWAY=vpn.example.com",
+                'PRESHARED_KEY="psk-secret"',
+                "VPN_USER=alice",
+                "VPN_PASS=pw-from-file",
+                "VPN_DPD=false",
+                "VPN_PROMPT_OTP=true",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("VPN_PASS", "pw-from-env")
+    monkeypatch.setenv("VPN_TIMEOUT", "45")
+    monkeypatch.setenv("FORTICLIENT_DIR", r"D:\Fortinet\FortiClient")
+
+    cfg = load_config(env_file)
+    assert cfg.connection_name == "office_ipsec"
+    assert cfg.gateway == "vpn.example.com"
+    assert cfg.preshared_key == "psk-secret"
+    assert cfg.username == "alice"
+    assert cfg.password == "pw-from-env"
+    assert cfg.dpd is False
+    assert cfg.prompt_otp is True
+    assert cfg.timeout == 45
+    assert cfg.forticlient_dir == Path(r"D:\Fortinet\FortiClient")
+    assert cfg.has_profile_source is True
+
+
+def test_load_config_profile_file_and_enc_psk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_vpn_env(monkeypatch)
+    monkeypatch.setenv("VPN_GATEWAY", "vpn.example.com")
+    monkeypatch.setenv("FORTICLIENT_PSK_ENC", "Enc abcdef0123")
+    cfg_enc = load_config(tmp_path / "missing.env", require_gateway=True, require_psk=True)
+    assert cfg_enc.preshared_key_enc == "Enc abcdef0123"
+    assert cfg_enc.has_profile_source is True
+
+    _clear_vpn_env(monkeypatch)
+    profile_path = tmp_path / "corp.xml"
+    monkeypatch.setenv("VPN_PROFILE_FILE", str(profile_path))
+    monkeypatch.setenv("VPN_PROFILE_PASSWORD", "cfg-pass")
+    cfg_file = load_config(tmp_path / "missing.env", require_gateway=True, require_psk=True)
+    assert cfg_file.profile_file == profile_path
+    assert cfg_file.profile_password == "cfg-pass"
+    assert cfg_file.has_profile_source is True
+
+
+def test_load_config_required_fields_for_profile_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_vpn_env(monkeypatch)
+    env_file = tmp_path / ".env"
+    env_file.write_text("VPN_USERNAME=alice\n", encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="VPN_GATEWAY"):
+        load_config(env_file, require_gateway=True, require_psk=True)
+
+    monkeypatch.setenv("VPN_GATEWAY", "vpn.example.com")
+    with pytest.raises(ConfigError, match="PRESHARED_KEY"):
+        load_config(env_file, require_gateway=True, require_psk=True)
+
+
+def test_load_config_invalid_bool_and_int(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _clear_vpn_env(monkeypatch)
+    monkeypatch.setenv("VPN_DPD", "maybe")
+    with pytest.raises(ConfigError, match="VPN_DPD"):
+        load_config(tmp_path / "missing.env")
+
+    monkeypatch.setenv("VPN_DPD", "true")
+    monkeypatch.setenv("VPN_TIMEOUT", "0")
+    with pytest.raises(ConfigError, match="VPN_TIMEOUT"):
+        load_config(tmp_path / "missing.env")

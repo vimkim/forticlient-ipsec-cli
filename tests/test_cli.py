@@ -1,0 +1,103 @@
+"""Tests for forticlient_ipsec_cli.cli."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from forticlient_ipsec_cli.cli import build_parser, main
+from forticlient_ipsec_cli.config import VpnConfig
+from forticlient_ipsec_cli.forticom import TunnelStatus
+
+
+def test_parser_subcommands_and_flags() -> None:
+    parser = build_parser()
+
+    args = parser.parse_args(
+        [
+            "up",
+            "--tunnel",
+            "vpn_ipsec",
+            "--otp",
+            "--no-prompt",
+            "--no-auto-setup",
+            "--timeout",
+            "40",
+        ]
+    )
+    assert args.command == "up"
+    assert args.tunnel == "vpn_ipsec"
+    assert args.otp is True
+    assert args.no_prompt is True
+    assert args.no_auto_setup is True
+    assert args.timeout == 40
+
+    args_setup = parser.parse_args(["setup", "--export-profile", "out.xml"])
+    assert args_setup.command == "setup"
+    assert args_setup.export_profile == Path("out.xml")
+
+    args_xml = parser.parse_args(["show-config", "--xml"])
+    assert args_xml.command == "show-config"
+    assert args_xml.xml is True
+
+
+def test_main_show_config_xml_redacts_secrets(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "VPN_CONNECTION_NAME=vpn_ipsec\nVPN_GATEWAY=vpn.example.com\nPRESHARED_KEY=top-secret\n",
+        encoding="utf-8",
+    )
+
+    rc = main(["--env-file", str(env_file), "show-config", "--xml"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "top-secret" not in out
+    assert "<preshared_key><REDACTED></preshared_key>" in out
+    assert "<server>vpn.example.com</server>" in out
+
+
+def test_main_list_and_status_dispatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class StubClient:
+        def get_tunnel_list(self) -> list[str]:
+            return ["vpn_ipsec"]
+
+        def get_active_tunnel(self) -> str:
+            return "vpn_ipsec"
+
+        def is_connected(self, _name: str) -> bool:
+            return True
+
+        def get_status(self, name: str) -> TunnelStatus:
+            return TunnelStatus(
+                tunnel_name=name,
+                connected=True,
+                idle=False,
+                active_tunnel="vpn_ipsec",
+                remaining_secs=3600,
+                remaining_kbytes=0,
+            )
+
+    monkeypatch.setattr("forticlient_ipsec_cli.system.FortiVpnComClient", StubClient)
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.read_registry_tunnel_profile", lambda _n: None
+    )
+    monkeypatch.setattr("forticlient_ipsec_cli.system.get_vpn_adapter_status", lambda: None)
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.cli.load_config",
+        lambda *_args, **_kwargs: VpnConfig(connection_name="vpn_ipsec"),
+    )
+
+    assert main(["--env-file", str(tmp_path / "missing.env"), "list"]) == 0
+    assert "- vpn_ipsec [default, connected]" in capsys.readouterr().out
+
+    assert main(["--env-file", str(tmp_path / "missing.env"), "status"]) == 0
+    status_out = capsys.readouterr().out
+    assert "Tunnel: vpn_ipsec" in status_out
+    assert "Connected: True | Idle: False" in status_out
