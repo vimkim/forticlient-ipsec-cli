@@ -26,7 +26,7 @@ Even on a fresh Windows PC with no FortiClient tunnel configured yet, you do not
    cd forticlient-ipsec-cli
    Copy-Item .env.example .env
    ```
-   Fill in `VPN_CONNECTION_NAME`, `VPN_GATEWAY`, and `PRESHARED_KEY` in `.env` with your VPN gateway details.
+   Fill in `VPN_CONNECTION_NAME`, `VPN_GATEWAY`, and `PRESHARED_KEY` in `.env` with your VPN gateway details. For **FortiClient 7.4 IKEv2 EAP** headless `just up`, also set `VPN_USERNAME` and `VPN_PASSWORD` so `FCConfig.exe` stores encrypted saved credentials (`SavePass=1`) during profile import (or check **Save Password** once in FortiClient GUI).
 
 3. **Sync dependencies and connect**
    ```powershell
@@ -93,6 +93,7 @@ All recipes support interactive selection via `just --choose`:
 
 ## Troubleshooting
 
+- **FortiClient 7.4 IKEv2 EAP fails immediately with `OnDisconnect` (`Failed Unknown`)**: On FortiClient 7.4 IKEv2 EAP, headless COM `Connect()` requires saved credentials (`SavePass=1`) in the FortiClient profile (`OnXAuthRequest` is not fired when credentials are unsaved). Either add `VPN_USERNAME` + `VPN_PASSWORD` to `.env` and run `just setup-import`, or connect once in FortiClient GUI with **Save Password** checked (afterward, `just up` / `just down` work without GUI or prompts).
 - **`OnXAuthRequest` vs `FortiTray.exe` popup**: Depending on your FortiClient profile or gateway settings, `FortiTray.exe` may intercept the IKEv2 EAP credential prompt instead of triggering the `OnXAuthRequest` COM callback. Run `just logs` to inspect `ipsec.exe_FortiAuth.log` and `FortiIKE_1.log`.
 - **Invoking from WSL2**: Windows COM automation can only bind from native Windows Python. From a WSL2 shell, call it via PowerShell:
   ```bash

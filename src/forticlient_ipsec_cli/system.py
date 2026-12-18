@@ -251,7 +251,8 @@ def cmd_doctor(
         print(
             f"[OK] Target tunnel `{target}`: registered (gateway={gw_label}, "
             f"ikev={reg_profile.ike_version}, modecfg={reg_profile.modecfg}, "
-            f"psk={'set' if reg_profile.has_auth_key else 'unset'})"
+            f"psk={'set' if reg_profile.has_auth_key else 'unset'}, "
+            f"saved_pass={'yes' if reg_profile.save_password == 1 else 'no'})"
         )
         if reg_profile.ike_version != 2:
             print(
@@ -261,6 +262,12 @@ def cmd_doctor(
             print(
                 f"[WARN] Target tunnel `{target}`: AuthKey is unset -> "
                 "run `just setup-import` to re-import PSK"
+            )
+        if reg_profile.ike_version == 2 and reg_profile.save_password != 1:
+            print(
+                f"[WARN] Target tunnel `{target}`: FortiClient 7.4 IKEv2 EAP headless COM "
+                "connect requires saved credentials -> set VPN_USERNAME & VPN_PASSWORD in .env "
+                "and run `just setup-import`, or check 'Save Password' once in FortiClient GUI"
             )
     elif in_com:
         print(f"[OK] Target tunnel `{target}`: present in COM GetTunnelList()")
@@ -630,12 +637,17 @@ def cmd_up(
         return 0
 
     reg_profile = read_registry_tunnel_profile(target)
-    needs_prompt_upfront = not no_prompt and (
-        bool(effective_cfg.username)
-        or bool(effective_cfg.password)
-        or prompt_otp
-        or effective_cfg.prompt_otp
-        or (reg_profile is not None and reg_profile.prompt_username == 1)
+    has_saved_password = reg_profile is not None and reg_profile.save_password == 1
+    needs_prompt_upfront = (
+        not no_prompt
+        and not (has_saved_password and not prompt_otp and not effective_cfg.prompt_otp)
+        and (
+            bool(effective_cfg.username)
+            or bool(effective_cfg.password)
+            or prompt_otp
+            or effective_cfg.prompt_otp
+            or (reg_profile is not None and reg_profile.prompt_username == 1)
+        )
     )
 
     cached_creds: tuple[str, str] | None = None
@@ -684,7 +696,9 @@ def cmd_up(
     if not connected:
         print(
             f"VPN connection failed or timed out ({effective_cfg.timeout}s). "
-            "If you recently updated `.env`, run `just setup-import` and check `just logs`."
+            "FortiClient 7.4 IKEv2 EAP COM connect requires saved credentials "
+            "(set VPN_USERNAME & VPN_PASSWORD in .env and run `just setup-import`, "
+            "or check 'Save Password' once in FortiClient GUI), then check `just logs`."
         )
         return 1
 
@@ -823,7 +837,7 @@ def cmd_show_config(cfg: VpnConfig, *, xml: bool = False) -> int:
         )
         print(
             f"UDP Port:        {profile.udp_port} | DPD: {profile.dpd} | "
-            f"PromptUsername: {profile.prompt_username}"
+            f"PromptUsername: {profile.prompt_username} | SavePass: {profile.save_password}"
         )
         print(
             f"KeyLife P1/P2:   {profile.key_life_p1}s / {profile.key_life_p2}s | "

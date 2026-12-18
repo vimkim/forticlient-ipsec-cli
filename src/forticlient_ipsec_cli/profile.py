@@ -60,6 +60,7 @@ class RegistryTunnelProfile:
     sso_enabled: int | None = None
     has_auth_key: bool = False
     save_username: int | None = None
+    save_password: int | None = None
     p1_proposals: tuple[tuple[str, str], ...] = ()
     p2_proposals: tuple[tuple[str, str], ...] = ()
 
@@ -107,14 +108,16 @@ def _winreg_read_tree(tunnel_name: str) -> dict[str, Any] | None:
     p1 = read_values(winreg.HKEY_LOCAL_MACHINE, f"{tunnel_key}\\P1")
     p2 = read_values(winreg.HKEY_LOCAL_MACHINE, f"{tunnel_key}\\P2")
     hkcu = read_values(winreg.HKEY_CURRENT_USER, f"{_HKCU_TUNNELS_BASE}\\{tunnel_name}")
+    hkcu_p1 = read_values(winreg.HKEY_CURRENT_USER, f"{_HKCU_TUNNELS_BASE}\\{tunnel_name}\\P1")
 
-    if p1 is None and p2 is None and hkcu is None:
+    if p1 is None and p2 is None and hkcu is None and hkcu_p1 is None:
         return None
 
     return {
         "p1": p1 or {},
         "p2": p2 or {},
         "hkcu": hkcu or {},
+        "hkcu_p1": hkcu_p1 or {},
         "p1_proposals": read_proposals(winreg.HKEY_LOCAL_MACHINE, f"{tunnel_key}\\P1\\Proposals"),
         "p2_proposals": read_proposals(winreg.HKEY_LOCAL_MACHINE, f"{tunnel_key}\\P2\\Proposals"),
     }
@@ -134,7 +137,11 @@ def read_registry_tunnel_profile(
     p1 = raw.get("p1", {})
     p2 = raw.get("p2", {})
     hkcu = raw.get("hkcu", {})
+    hkcu_p1 = raw.get("hkcu_p1", {})
     has_auth_key = bool(p1.get("AuthKey"))
+    save_password = _as_int(hkcu_p1.get("SavePass"))
+    if save_password is None:
+        save_password = _as_int(p1.get("SavePass"))
 
     return RegistryTunnelProfile(
         name=tunnel_name,
@@ -153,6 +160,7 @@ def read_registry_tunnel_profile(
         sso_enabled=_as_int(p1.get("sso_enabled")),
         has_auth_key=has_auth_key,
         save_username=_as_int(hkcu.get("save_username")),
+        save_password=save_password,
         p1_proposals=tuple((str(e), str(a)) for e, a in raw.get("p1_proposals", ())),
         p2_proposals=tuple((str(e), str(a)) for e, a in raw.get("p2_proposals", ())),
     )
@@ -199,6 +207,15 @@ def render_forticlient_ipsec_xml(
 
     ike_props = format_forticlient_proposals(cfg.ike_proposals)
     esp_props = format_forticlient_proposals(cfg.esp_proposals)
+    embed_creds = bool(cfg.username and cfg.password)
+    xauth_lines = [
+        "              <enabled>1</enabled>",
+        f"              <prompt_username>{0 if embed_creds else 1}</prompt_username>",
+        f"              <username>{escape(cfg.username or '')}</username>",
+    ]
+    if embed_creds:
+        rendered_pw = _REDACTED if redact else escape(cfg.password or "")
+        xauth_lines.append(f"              <password>{rendered_pw}</password>")
 
     lines = [
         '<?xml version="1.0" encoding="utf-8"?>',
@@ -235,9 +252,7 @@ def render_forticlient_ipsec_xml(
         *[f"              <proposal>{escape(p)}</proposal>" for p in ike_props],
         "            </proposals>",
         "            <xauth>",
-        "              <enabled>1</enabled>",
-        "              <prompt_username>1</prompt_username>",
-        "              <username></username>",
+        *xauth_lines,
         "            </xauth>",
         "          </ike_settings>",
         "          <ipsec_settings>",
@@ -257,6 +272,11 @@ def render_forticlient_ipsec_xml(
         *[f"              <proposal>{escape(p)}</proposal>" for p in esp_props],
         "            </proposals>",
         "          </ipsec_settings>",
+        "          <ui>",
+        "            <show_remember_password>1</show_remember_password>",
+        "            <save_username>1</save_username>",
+        f"            <save_password>{1 if embed_creds else 0}</save_password>",
+        "          </ui>",
         "        </connection>",
         "      </connections>",
         "    </ipsecvpn>",

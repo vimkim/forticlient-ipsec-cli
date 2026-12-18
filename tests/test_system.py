@@ -10,6 +10,7 @@ import pytest
 
 from forticlient_ipsec_cli.config import VpnConfig
 from forticlient_ipsec_cli.forticom import TunnelStatus
+from forticlient_ipsec_cli.profile import RegistryTunnelProfile
 from forticlient_ipsec_cli.system import cmd_setup, cmd_up
 
 
@@ -178,3 +179,34 @@ def test_cmd_up_reports_fcconfig_error_output_even_on_zero_exit(
     assert "Imported FortiClient IPsec profile" not in out
     assert "Failed to process the configuration file - invalid format." in out
     assert client.connect_calls == []
+
+
+def test_cmd_up_skips_prompt_when_save_password_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _FakeOnboardingClient(initial_tunnels=["vpn_ipsec"])
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.read_registry_tunnel_profile",
+        lambda _n: RegistryTunnelProfile(
+            name="vpn_ipsec",
+            remote_gw="vpn.example.com",
+            ike_version=2,
+            prompt_username=1,
+            has_auth_key=True,
+            save_password=1,
+        ),
+    )
+    monkeypatch.setattr("forticlient_ipsec_cli.system.get_vpn_adapter_status", lambda: None)
+
+    def fail_prompt(_prompt: str) -> str:
+        raise AssertionError("Should not prompt when SavePass=1")
+
+    cfg = VpnConfig(connection_name="vpn_ipsec", username="alice")
+    rc = cmd_up(
+        cfg,
+        client=client,  # type: ignore[arg-type]
+        input_fn=fail_prompt,
+        getpass_fn=fail_prompt,
+    )
+    assert rc == 0
+    assert client.connect_calls == ["vpn_ipsec"]

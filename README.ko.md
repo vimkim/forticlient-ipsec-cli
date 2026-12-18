@@ -26,7 +26,7 @@
    cd forticlient-ipsec-cli
    Copy-Item .env.example .env
    ```
-   `.env` 파일에 사용할 `VPN_CONNECTION_NAME`, `VPN_GATEWAY`, `PRESHARED_KEY` 값을 입력합니다.
+   `.env` 파일에 사용할 `VPN_CONNECTION_NAME`, `VPN_GATEWAY`, `PRESHARED_KEY` 값을 입력합니다. **FortiClient 7.4 IKEv2 EAP** 환경에서 GUI 없이 `just up`을 쓰려면 `VPN_USERNAME`, `VPN_PASSWORD`도 함께 입력해 프로파일 임포트 시 암호화된 자격증명(`SavePass=1`)이 저장되도록 하세요(또는 FortiClient GUI에서 **Save Password** 체크 후 1회 연결).
 
 3. **의존성 동기화 및 연결 (`just up`)**
    ```powershell
@@ -91,6 +91,7 @@ just setup --export-profile .\vpn_ipsec.xml
 
 ## 문제 해결
 
+- **FortiClient 7.4 IKEv2 EAP에서 연결 직후 `OnDisconnect`로 실패할 때**: FortiClient 7.4 IKEv2 EAP는 자격증명이 저장되어 있지 않으면(`SavePass=0`) headless COM `Connect()` 시 `OnXAuthRequest`가 발생하지 않고 즉시 종료됩니다. `.env`에 `VPN_USERNAME`과 `VPN_PASSWORD`를 넣고 `just setup-import`를 실행하거나, FortiClient GUI에서 **Save Password**를 체크해 1회만 연결하면 이후부터는 GUI·프롬프트 없이 `just up` / `just down`이 정상 동작합니다.
 - **COM `OnXAuthRequest` vs `FortiTray.exe` 팝업**: FortiClient 프로파일이나 게이트웨이 설정에 따라 `OnXAuthRequest` COM 이벤트 대신 `FortiTray.exe`가 인증 창을 가로챌 수 있습니다. `just logs`로 `ipsec.exe_FortiAuth.log`와 `FortiIKE_1.log`를 확인하세요.
 - **WSL2에서 호출하기**: Windows COM 객체는 Windows 네이티브 Python에서만 바인딩할 수 있습니다. WSL2 셸에서 실행하려면 아래처럼 PowerShell을 통해 호출하세요:
   ```bash

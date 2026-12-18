@@ -40,6 +40,7 @@ def test_read_registry_tunnel_profile_redacts_auth_key() -> None:
             },
             "p2": {"KeyLifeSec": 43200, "DHGroup": 8},
             "hkcu": {"save_username": 0},
+            "hkcu_p1": {"SavePass": 1},
             "p1_proposals": [("128", "256")],
             "p2_proposals": [("128", "256")],
         }
@@ -49,6 +50,7 @@ def test_read_registry_tunnel_profile_redacts_auth_key() -> None:
     assert profile.remote_gw == "vpn.example.com"
     assert profile.ike_version == 2
     assert profile.has_auth_key is True
+    assert profile.save_password == 1
     assert "encrypted-secret-blob" not in repr(profile)
     assert profile.p1_proposals == (("128", "256"),)
 
@@ -94,11 +96,28 @@ def test_render_forticlient_ipsec_xml_74_schema_and_redaction() -> None:
     assert "<proposal>AES256|SHA256</proposal>" in redacted
     assert "<preshared_key><REDACTED></preshared_key>" in redacted
     assert "psk&" not in redacted
-    assert "<username></username>" in redacted
+    assert "<username>alice&lt;1&gt;</username>" in redacted
     assert "<prompt_username>1</prompt_username>" in redacted
+    assert "<save_password>0</save_password>" in redacted
 
     full = render_forticlient_ipsec_xml(cfg, redact=False)
     assert '<preshared_key>psk&amp;"&lt;secret&gt;</preshared_key>' in full
+
+    cfg_with_creds = VpnConfig(
+        connection_name="vpn_ipsec",
+        gateway="vpn.example.com",
+        preshared_key="plain",
+        username="alice<1>",
+        password='pw&"<1>',
+    )
+    redacted_creds = render_forticlient_ipsec_xml(cfg_with_creds, redact=True)
+    assert "<prompt_username>0</prompt_username>" in redacted_creds
+    assert "<password><REDACTED></password>" in redacted_creds
+    assert "pw&" not in redacted_creds
+    assert "<save_password>1</save_password>" in redacted_creds
+
+    full_creds = render_forticlient_ipsec_xml(cfg_with_creds, redact=False)
+    assert '<password>pw&amp;"&lt;1&gt;</password>' in full_creds
 
     cfg_enc = VpnConfig(
         connection_name="vpn_ipsec",
