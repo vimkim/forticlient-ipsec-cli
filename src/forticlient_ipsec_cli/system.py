@@ -17,7 +17,7 @@ from typing import Any
 
 from dotenv import dotenv_values
 
-from forticlient_ipsec_cli.config import VpnConfig
+from forticlient_ipsec_cli.config import VpnConfig, get_user_env_path
 from forticlient_ipsec_cli.forticom import FortiComError, FortiVpnComClient, TunnelStatus
 from forticlient_ipsec_cli.profile import (
     RegistryTunnelProfile,
@@ -347,10 +347,13 @@ def cmd_doctor(
     elif in_com:
         print(
             f"[WARN] Env file {env_file}: missing (optional when `{target}` exists in FortiClient; "
-            "copy .env.example to .env to store username/overrides)"
+            f"copy .env.example to .env or {get_user_env_path()} to store username/overrides)"
         )
     else:
-        print(f"[FAIL] Env file {env_file}: missing and `{target}` is not in FortiClient")
+        print(
+            f"[FAIL] Env file {env_file}: missing and `{target}` is not in FortiClient "
+            f"(checked ./.env and {get_user_env_path()})"
+        )
         issues += 1
 
     procs = get_forticlient_processes()
@@ -838,7 +841,7 @@ def cmd_logs(
         return 0
 
 
-def cmd_show_config(cfg: VpnConfig, *, xml: bool = False) -> int:
+def cmd_show_config(cfg: VpnConfig, *, xml: bool = False, env_file: Path | None = None) -> int:
     """Print redacted .env/registry config summary or FCConfig XML."""
     if xml:
         fc_ver = get_forticlient_version(cfg.forticlient_dir) or "7.4.0.0"
@@ -850,6 +853,7 @@ def cmd_show_config(cfg: VpnConfig, *, xml: bool = False) -> int:
 
     profile = read_registry_tunnel_profile(cfg.connection_name)
     print(f"Connection Name: {cfg.connection_name}")
+    print(f"Env File:        {env_file if (env_file and env_file.is_file()) else '<none>'}")
     print(f"FortiClient Dir: {cfg.forticlient_dir}")
     print(f".env Gateway:    {cfg.gateway or '<unset>'}")
     psk_state = "<REDACTED>" if (cfg.preshared_key or cfg.preshared_key_enc) else "<unset>"

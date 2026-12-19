@@ -11,6 +11,7 @@ from dotenv import dotenv_values
 
 _TRUE_VALUES = {"1", "true", "yes", "on"}
 _FALSE_VALUES = {"0", "false", "no", "off"}
+APP_CONFIG_DIR_NAME = "forticlient-ipsec-cli"
 DEFAULT_FORTICLIENT_DIR = Path(r"C:\Program Files\Fortinet\FortiClient")
 
 
@@ -82,6 +83,34 @@ def _parse_positive_int(env: Mapping[str, str], key: str, default: int) -> int:
     return value
 
 
+def get_user_env_path() -> Path:
+    """Return the default user-level `.env` path for global CLI invocations."""
+    appdata = os.environ.get("APPDATA", "").strip()
+    if appdata:
+        return Path(appdata) / APP_CONFIG_DIR_NAME / ".env"
+    return Path.home() / ".config" / APP_CONFIG_DIR_NAME / ".env"
+
+
+def resolve_env_file(env_file: Path | None = None, *, cwd: Path | None = None) -> Path:
+    """Resolve `.env` path: explicit path -> `./.env` -> `%APPDATA%` -> `~/.config`."""
+    if env_file is not None:
+        return env_file
+
+    local_env = (cwd or Path.cwd()) / ".env"
+    if local_env.is_file():
+        return local_env
+
+    user_env = get_user_env_path()
+    if user_env.is_file():
+        return user_env
+
+    xdg_env = Path.home() / ".config" / APP_CONFIG_DIR_NAME / ".env"
+    if xdg_env != user_env and xdg_env.is_file():
+        return xdg_env
+
+    return local_env
+
+
 def load_config(
     env_file: Path | None = None,
     *,
@@ -89,7 +118,7 @@ def load_config(
     require_psk: bool = False,
 ) -> VpnConfig:
     """Load VPN configuration from `.env` overlaid with process environment."""
-    target_env = env_file if env_file is not None else Path.cwd() / ".env"
+    target_env = resolve_env_file(env_file)
     merged: dict[str, str] = {}
 
     if target_env.is_file():

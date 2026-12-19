@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from forticlient_ipsec_cli.config import ConfigError, load_config
+from forticlient_ipsec_cli.config import ConfigError, load_config, resolve_env_file
 from forticlient_ipsec_cli.system import (
     cmd_doctor,
     cmd_down,
@@ -19,17 +19,24 @@ from forticlient_ipsec_cli.system import (
 )
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     """Build argument parser for forticlient-ipsec-cli."""
+    if prog is None:
+        invoked = Path(sys.argv[0]).stem.lower() if sys.argv else ""
+        prog = invoked if invoked in {"fcvpn", "forticlient-ipsec"} else "fcvpn"
     parser = argparse.ArgumentParser(
-        prog="forticlient-ipsec",
+        prog=prog,
         description="Manage FortiClient IKEv2 IPsec VPN connections headlessly via COM API.",
     )
     parser.add_argument(
         "--env-file",
         type=Path,
-        default=Path(".env"),
-        help="Path to .env file (default: .env)",
+        default=None,
+        help=(
+            "Path to .env file "
+            "(default: ./.env, fallback: %%APPDATA%%/forticlient-ipsec-cli/.env "
+            "or ~/.config/forticlient-ipsec-cli/.env)"
+        ),
     )
 
     sub = parser.add_subparsers(dest="command", required=True)
@@ -95,22 +102,24 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    resolved_env_file = resolve_env_file(args.env_file)
+
     try:
         if args.command == "doctor":
-            cfg = load_config(args.env_file)
-            return cmd_doctor(cfg, args.env_file)
+            cfg = load_config(resolved_env_file)
+            return cmd_doctor(cfg, resolved_env_file)
         if args.command == "list":
-            cfg = load_config(args.env_file)
+            cfg = load_config(resolved_env_file)
             return cmd_list(cfg)
         if args.command == "setup":
-            cfg = load_config(args.env_file)
+            cfg = load_config(resolved_env_file)
             return cmd_setup(
                 cfg,
                 import_profile=args.import_profile,
                 export_profile=args.export_profile,
             )
         if args.command == "up":
-            cfg = load_config(args.env_file)
+            cfg = load_config(resolved_env_file)
             return cmd_up(
                 cfg,
                 tunnel=args.tunnel,
@@ -121,13 +130,13 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=args.timeout,
             )
         if args.command == "down":
-            cfg = load_config(args.env_file)
+            cfg = load_config(resolved_env_file)
             return cmd_down(cfg, tunnel=args.tunnel, timeout=args.timeout)
         if args.command == "status":
-            cfg = load_config(args.env_file)
+            cfg = load_config(resolved_env_file)
             return cmd_status(cfg, tunnel=args.tunnel)
         if args.command == "logs":
-            cfg = load_config(args.env_file)
+            cfg = load_config(resolved_env_file)
             return cmd_logs(
                 cfg,
                 lines=args.lines,
@@ -135,8 +144,8 @@ def main(argv: list[str] | None = None) -> int:
                 file_filter=args.file_filter,
             )
         if args.command == "show-config":
-            cfg = load_config(args.env_file)
-            return cmd_show_config(cfg, xml=args.xml)
+            cfg = load_config(resolved_env_file)
+            return cmd_show_config(cfg, xml=args.xml, env_file=resolved_env_file)
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 1

@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from forticlient_ipsec_cli.config import DEFAULT_FORTICLIENT_DIR, ConfigError, load_config
+from forticlient_ipsec_cli.config import (
+    APP_CONFIG_DIR_NAME,
+    DEFAULT_FORTICLIENT_DIR,
+    ConfigError,
+    load_config,
+    resolve_env_file,
+)
 
 
 def _clear_vpn_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -137,3 +143,56 @@ def test_load_config_invalid_bool_and_int(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setenv("VPN_TIMEOUT", "0")
     with pytest.raises(ConfigError, match="VPN_TIMEOUT"):
         load_config(tmp_path / "missing.env")
+
+
+def test_resolve_env_file_priority(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    fake_home = tmp_path / "home"
+    fake_appdata = tmp_path / "appdata"
+    monkeypatch.setenv("APPDATA", str(fake_appdata))
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
+
+    explicit = tmp_path / "custom.env"
+    local_env = cwd / ".env"
+    appdata_env = fake_appdata / APP_CONFIG_DIR_NAME / ".env"
+    xdg_env = fake_home / ".config" / APP_CONFIG_DIR_NAME / ".env"
+
+    assert resolve_env_file(explicit, cwd=cwd) == explicit
+    assert resolve_env_file(None, cwd=cwd) == local_env
+
+    xdg_env.parent.mkdir(parents=True)
+    xdg_env.write_text("VPN_CONNECTION_NAME=xdg_vpn\n", encoding="utf-8")
+    assert resolve_env_file(None, cwd=cwd) == xdg_env
+
+    appdata_env.parent.mkdir(parents=True)
+    appdata_env.write_text("VPN_CONNECTION_NAME=appdata_vpn\n", encoding="utf-8")
+    assert resolve_env_file(None, cwd=cwd) == appdata_env
+
+    local_env.write_text("VPN_CONNECTION_NAME=local_vpn\n", encoding="utf-8")
+    assert resolve_env_file(None, cwd=cwd) == local_env
+
+    assert resolve_env_file(explicit, cwd=cwd) == explicit
+
+
+def test_load_config_falls_back_to_appdata_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_vpn_env(monkeypatch)
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    fake_appdata = tmp_path / "appdata"
+    appdata_env = fake_appdata / APP_CONFIG_DIR_NAME / ".env"
+    appdata_env.parent.mkdir(parents=True)
+    appdata_env.write_text(
+        "VPN_CONNECTION_NAME=global_ipsec\nVPN_GATEWAY=vpn.example.com\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(cwd)
+    monkeypatch.setenv("APPDATA", str(fake_appdata))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+
+    cfg = load_config(None)
+    assert cfg.connection_name == "global_ipsec"
+    assert cfg.gateway == "vpn.example.com"

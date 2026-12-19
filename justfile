@@ -9,6 +9,20 @@ default:
 sync:
     uv sync
 
+# Install CLI globally (`fcvpn`, `forticlient-ipsec`) via uv and add to Windows PATH
+install:
+    uv tool install --force --reinstall .
+    uv tool update-shell
+
+# Install CLI globally in editable mode (reflects local code changes immediately)
+install-editable:
+    uv tool install --force --editable .
+    uv tool update-shell
+
+# Uninstall globally installed CLI
+uninstall:
+    uv tool uninstall forticlient-ipsec-cli
+
 # Check FortiClient profile/service readiness (auto-imports from .env if missing)
 setup *args:
     uv run forticlient-ipsec setup {{args}}

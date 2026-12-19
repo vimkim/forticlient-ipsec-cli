@@ -47,27 +47,44 @@
    - If the profile is not registered yet, `just up` generates a FortiClient XML profile from `.env`, triggers **one UAC elevation prompt** for `FCConfig.exe`, and connects immediately.
    - **From the second run onward, no UAC prompt or GUI is needed**—just use `just up`, `just down`, and `just status`.
 
-4. **(Optional) Disable FortiClient Tray autostart**
-   - Disable **FortiClient Tray** in `Task Manager → Startup apps` for a pure CLI workflow using only `FA_Scheduler` + `just`.
+4. **(Optional) Install as a global CLI (`fcvpn`)**
+   To run `fcvpn up`, `fcvpn down`, and `fcvpn status` from any directory:
+   ```powershell
+   just install
+   New-Item -ItemType Directory -Force "$env:APPDATA\forticlient-ipsec-cli" | Out-Null
+   Copy-Item .env "$env:APPDATA\forticlient-ipsec-cli\.env"
+   ```
+   - `just install` runs `uv tool install --force --reinstall .` and `uv tool update-shell` to install `fcvpn.exe` and `forticlient-ipsec.exe` into `%USERPROFILE%\.local\bin` and add it to your Windows User `PATH`. **Open a new terminal** to pick up the updated `PATH`.
+   - Use `just install-editable` while developing to reflect local code changes immediately, and `just uninstall` to remove the global installation.
+   - Remote install without cloning is also supported: `uv tool install git+https://github.com/vimkim/forticlient-ipsec-cli.git`
+
+5. **(Optional) Disable FortiClient Tray autostart**
+   - Disable **FortiClient Tray** in `Task Manager → Startup apps` for a pure CLI workflow using only `FA_Scheduler` + `fcvpn`/`just`.
 
 ## Daily Commands
 
-All recipes support interactive selection via `just --choose`:
+All commands work via the global CLI (`fcvpn` or `forticlient-ipsec`) and via `just` (including interactive selection with `just --choose`):
 
-| Command | Description |
-| --- | --- |
-| `just up` | Connect headlessly to the IPsec tunnel (auto-imports profile if missing) |
-| `just up-otp` | Prompt for an OTP suffix appended to the password before connecting |
-| `just up-saved` | Connect non-interactively using `.env` or saved FortiClient credentials |
-| `just down` | Disconnect the active IPsec tunnel |
-| `just status` | Show COM status (`IsConnected`, `GetRemainingKeyLife`), virtual adapter IPv4, routes, and DNS |
-| `just list` | List configured FortiClient IPsec tunnels |
-| `just doctor` | Verify FortiClient install, `FA_Scheduler` service, COM API, virtual adapter, DNS, and `.env` |
-| `just logs` / `just logs-follow` | View or tail recent `FortiClient\logs\trace\` IPsec/IKE logs |
-| `just setup` / `just setup-import` | Check readiness and auto-import or force re-import the XML profile |
-| `just show-config` / `just show-config-xml` | Print redacted configuration summary or `FCConfig` XML preview |
+| Command (`just`) | Global CLI | Description |
+| --- | --- | --- |
+| `just up` | `fcvpn up` | Connect headlessly to the IPsec tunnel (auto-imports profile if missing) |
+| `just up-otp` | `fcvpn up --otp` | Prompt for an OTP suffix appended to the password before connecting |
+| `just up-saved` | `fcvpn up --no-prompt` | Connect non-interactively using `.env` or saved FortiClient credentials |
+| `just down` | `fcvpn down` | Disconnect the active IPsec tunnel |
+| `just status` | `fcvpn status` | Show COM status (`IsConnected`, `GetRemainingKeyLife`), virtual adapter IPv4, routes, and DNS |
+| `just list` | `fcvpn list` | List configured FortiClient IPsec tunnels |
+| `just doctor` | `fcvpn doctor` | Verify FortiClient install, `FA_Scheduler` service, COM API, virtual adapter, DNS, and `.env` |
+| `just logs` / `just logs-follow` | `fcvpn logs` / `fcvpn logs -f` | View or tail recent `FortiClient\logs\trace\` IPsec/IKE logs |
+| `just setup` / `just setup-import` | `fcvpn setup` / `fcvpn setup --import-profile` | Check readiness and auto-import or force re-import the XML profile |
+| `just show-config` / `just show-config-xml` | `fcvpn show-config` / `fcvpn show-config --xml` | Print redacted configuration summary or `FCConfig` XML preview |
 
 ## Configuration (`.env`)
+
+`.env` files are searched in the following order:
+1. Explicit `--env-file <path>`
+2. `./.env` in the current working directory
+3. `%APPDATA%\forticlient-ipsec-cli\.env`
+4. `~/.config/forticlient-ipsec-cli/.env`
 
 ### Essential Variables
 

@@ -47,27 +47,44 @@
    - PC에 해당 프로파일이 아직 없으면 `just up`이 `.env`로부터 FortiClient XML을 자동 생성하고 **UAC 관리자 승인 창을 1회** 띄워 `FCConfig.exe`로 등록한 뒤 곧바로 연결합니다.
    - **두 번째 실행부터는 UAC나 GUI 없이** `just up` · `just down` · `just status`만 사용하면 됩니다.
 
-4. **(선택) FortiClient 트레이 자동 실행 끄기**
-   - `작업 관리자 → 시작 앱`에서 **FortiClient Tray**를 비활성화하면 트레이 상주 없이 `FA_Scheduler` + `just`만으로 깔끔하게 운용할 수 있습니다.
+4. **(선택) 전역 CLI(`fcvpn`)로 설치하기**
+   어느 디렉토리에서나 `fcvpn up` · `fcvpn down` · `fcvpn status`를 실행하려면:
+   ```powershell
+   just install
+   New-Item -ItemType Directory -Force "$env:APPDATA\forticlient-ipsec-cli" | Out-Null
+   Copy-Item .env "$env:APPDATA\forticlient-ipsec-cli\.env"
+   ```
+   - `just install`은 `uv tool install --force --reinstall .`와 `uv tool update-shell`을 실행해 `%USERPROFILE%\.local\bin`에 `fcvpn.exe`, `forticlient-ipsec.exe`를 설치하고 Windows 사용자 `PATH`에 추가합니다. 변경된 `PATH`는 **새 터미널을 열어야** 적용됩니다.
+   - 개발 중 코드 변경을 즉시 반영하려면 `just install-editable`, 제거하려면 `just uninstall`을 사용하세요.
+   - 저장소 클론 없이 바로 설치할 수도 있습니다: `uv tool install git+https://github.com/vimkim/forticlient-ipsec-cli.git`
+
+5. **(선택) FortiClient 트레이 자동 실행 끄기**
+   - `작업 관리자 → 시작 앱`에서 **FortiClient Tray**를 비활성화하면 트레이 상주 없이 `FA_Scheduler` + `fcvpn`/`just`만으로 깔끔하게 운용할 수 있습니다.
 
 ## 일상 사용 명령
 
-모든 명령은 `just --choose`로 대화형 선택이 가능합니다.
+모든 명령은 전역 CLI(`fcvpn` 또는 `forticlient-ipsec`)와 `just`(및 `just --choose` 대화형 선택)에서 동일하게 사용할 수 있습니다.
 
-| 명령 | 설명 |
-| --- | --- |
-| `just up` | GUI 없이 IPsec VPN 연결 (프로파일 미등록 시 자동 임포트) |
-| `just up-otp` | 비밀번호 뒤에 붙일 OTP 코드를 입력받아 연결 |
-| `just up-saved` | 대화형 프롬프트 없이 `.env` 또는 저장된 자격증명으로 연결 |
-| `just down` | 활성 IPsec VPN 터널 종료 |
-| `just status` | COM 연결 상태(`IsConnected`, `GetRemainingKeyLife`), 가상 어댑터 IPv4, 라우트, DNS 확인 |
-| `just list` | 등록된 FortiClient IPsec 터널 목록 조회 |
-| `just doctor` | FortiClient 설치, `FA_Scheduler` 서비스, COM API, 가상 어댑터, DNS, `.env` 일괄 진단 |
-| `just logs` / `just logs-follow` | `FortiClient\logs\trace\` 최신 IPsec/IKE 로그 조회 및 실시간 추적 |
-| `just setup` / `just setup-import` | 준비 상태 확인 및 `.env` 기반 XML 프로파일 자동/강제 임포트 |
-| `just show-config` / `just show-config-xml` | 비밀값이 마스킹된 설정 요약 및 `FCConfig` XML 미리보기 |
+| 명령 (`just`) | 전역 CLI | 설명 |
+| --- | --- | --- |
+| `just up` | `fcvpn up` | GUI 없이 IPsec VPN 연결 (프로파일 미등록 시 자동 임포트) |
+| `just up-otp` | `fcvpn up --otp` | 비밀번호 뒤에 붙일 OTP 코드를 입력받아 연결 |
+| `just up-saved` | `fcvpn up --no-prompt` | 대화형 프롬프트 없이 `.env` 또는 저장된 자격증명으로 연결 |
+| `just down` | `fcvpn down` | 활성 IPsec VPN 터널 종료 |
+| `just status` | `fcvpn status` | COM 연결 상태(`IsConnected`, `GetRemainingKeyLife`), 가상 어댑터 IPv4, 라우트, DNS 확인 |
+| `just list` | `fcvpn list` | 등록된 FortiClient IPsec 터널 목록 조회 |
+| `just doctor` | `fcvpn doctor` | FortiClient 설치, `FA_Scheduler` 서비스, COM API, 가상 어댑터, DNS, `.env` 일괄 진단 |
+| `just logs` / `just logs-follow` | `fcvpn logs` / `fcvpn logs -f` | `FortiClient\logs\trace\` 최신 IPsec/IKE 로그 조회 및 실시간 추적 |
+| `just setup` / `just setup-import` | `fcvpn setup` / `fcvpn setup --import-profile` | 준비 상태 확인 및 `.env` 기반 XML 프로파일 자동/강제 임포트 |
+| `just show-config` / `just show-config-xml` | `fcvpn show-config` / `fcvpn show-config --xml` | 비밀값이 마스킹된 설정 요약 및 `FCConfig` XML 미리보기 |
 
 ## 환경 변수 설정 (`.env`)
+
+`.env` 파일은 아래 순서로 탐색합니다:
+1. `--env-file <경로>`로 명시한 파일
+2. 현재 작업 디렉토리의 `./.env`
+3. `%APPDATA%\forticlient-ipsec-cli\.env`
+4. `~/.config/forticlient-ipsec-cli/.env`
 
 ### 필수 / 주요 변수
 

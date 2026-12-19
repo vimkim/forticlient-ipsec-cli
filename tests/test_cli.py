@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from forticlient_ipsec_cli.cli import build_parser, main
-from forticlient_ipsec_cli.config import VpnConfig
+from forticlient_ipsec_cli.config import APP_CONFIG_DIR_NAME, VpnConfig
 from forticlient_ipsec_cli.forticom import TunnelStatus
 
 
@@ -101,3 +101,40 @@ def test_main_list_and_status_dispatch(
     status_out = capsys.readouterr().out
     assert "Tunnel: vpn_ipsec" in status_out
     assert "Connected: True | Idle: False" in status_out
+
+
+def test_parser_help_renders_env_file_fallback() -> None:
+    help_text = build_parser().format_help()
+    assert "--env-file" in help_text
+    assert "%APPDATA%" in help_text
+
+
+def test_main_show_config_uses_appdata_env_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    fake_appdata = tmp_path / "appdata"
+    appdata_env = fake_appdata / APP_CONFIG_DIR_NAME / ".env"
+    appdata_env.parent.mkdir(parents=True)
+    appdata_env.write_text(
+        "VPN_CONNECTION_NAME=global_ipsec\nVPN_GATEWAY=vpn.example.com\nPRESHARED_KEY=top-secret\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(cwd)
+    monkeypatch.setenv("APPDATA", str(fake_appdata))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.read_registry_tunnel_profile", lambda _n: None
+    )
+
+    rc = main(["show-config"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert f"Env File:        {appdata_env}" in out
+    assert "Connection Name: global_ipsec" in out
+    assert "top-secret" not in out
+    assert "<REDACTED>" in out

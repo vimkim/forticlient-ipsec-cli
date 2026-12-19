@@ -17,6 +17,7 @@ Repository = "https://github.com/vimkim/forticlient-ipsec-cli"
 
 [project.scripts]
 forticlient-ipsec = "forticlient_ipsec_cli.cli:main"
+fcvpn = "forticlient_ipsec_cli.cli:main"
 
 [dependency-groups]
 dev = [
