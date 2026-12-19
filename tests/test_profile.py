@@ -17,6 +17,7 @@ from forticlient_ipsec_cli.profile import (
     read_registry_tunnel_profile,
     render_forticlient_ipsec_xml,
     run_fcconfig,
+    sync_hkcu_credentials_from_hklm,
 )
 
 
@@ -37,6 +38,8 @@ def test_read_registry_tunnel_profile_redacts_auth_key() -> None:
                 "promptusername": 1,
                 "sso_enabled": 0,
                 "AuthKey": b"encrypted-secret-blob",
+                "User": "alice",
+                "Pass": "EncLM deadbeef",
             },
             "p2": {"KeyLifeSec": 43200, "DHGroup": 8},
             "hkcu": {"save_username": 0},
@@ -51,8 +54,73 @@ def test_read_registry_tunnel_profile_redacts_auth_key() -> None:
     assert profile.ike_version == 2
     assert profile.has_auth_key is True
     assert profile.save_password == 1
+    assert profile.has_hklm_saved_creds is True
+    assert profile.has_hkcu_saved_creds is False
+    assert profile.has_usable_hkcu_credentials is False
     assert "encrypted-secret-blob" not in repr(profile)
+    assert "EncLM deadbeef" not in repr(profile)
     assert profile.p1_proposals == (("128", "256"),)
+
+
+def test_read_registry_tunnel_profile_hkcu_usable_creds() -> None:
+    def fake_reader(_name: str) -> dict[str, object] | None:
+        return {
+            "p1": {"RemoteGW": "vpn.example.com", "ikeversion": 2, "SavePass": 0},
+            "p2": {},
+            "hkcu": {"save_username": 1},
+            "hkcu_p1": {"SavePass": 1, "User": "alice", "Pass": "EncCU deadbeef"},
+            "p1_proposals": [],
+            "p2_proposals": [],
+        }
+
+    profile = read_registry_tunnel_profile("vpn_ipsec", reg_reader=fake_reader)
+    assert profile is not None
+    assert profile.has_hklm_saved_creds is False
+    assert profile.has_hkcu_saved_creds is True
+    assert profile.has_usable_hkcu_credentials is True
+    assert "EncCU deadbeef" not in repr(profile)
+
+
+def test_sync_hkcu_credentials_from_hklm_copies_encrypted_creds() -> None:
+    written: list[tuple[str, str, str]] = []
+
+    def fake_reader(_name: str) -> dict[str, object] | None:
+        return {
+            "p1": {"User": "alice@example.com", "Pass": "EncLM deadbeef", "SavePass": 1},
+            "p2": {},
+            "hkcu": {},
+            "hkcu_p1": {"SavePass": 0},
+        }
+
+    synced = sync_hkcu_credentials_from_hklm(
+        "vpn_ipsec",
+        reg_reader=fake_reader,
+        hkcu_writer=lambda t, u, p: written.append((t, u, p)),
+    )
+    assert synced is True
+    assert written == [("vpn_ipsec", "alice@example.com", "EncLM deadbeef")]
+
+
+@pytest.mark.parametrize(
+    "p1_data",
+    [
+        {"User": "alice", "Pass": "plaintext-pw", "SavePass": 1},
+        {"User": "alice", "Pass": "", "SavePass": 1},
+        {"User": "", "Pass": "EncLM deadbeef", "SavePass": 1},
+        {"User": "alice", "Pass": "EncLM deadbeef", "SavePass": 0},
+    ],
+)
+def test_sync_hkcu_credentials_from_hklm_refuses_invalid_or_plaintext(
+    p1_data: dict[str, object],
+) -> None:
+    written: list[tuple[str, str, str]] = []
+    synced = sync_hkcu_credentials_from_hklm(
+        "vpn_ipsec",
+        reg_reader=lambda _n: {"p1": p1_data, "p2": {}, "hkcu": {}, "hkcu_p1": {}},
+        hkcu_writer=lambda t, u, p: written.append((t, u, p)),
+    )
+    assert synced is False
+    assert written == []
 
 
 def test_read_registry_tunnel_profile_missing() -> None:

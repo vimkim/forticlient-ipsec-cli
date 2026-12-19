@@ -26,6 +26,7 @@ from forticlient_ipsec_cli.profile import (
     import_profile_xml,
     read_registry_tunnel_profile,
     render_forticlient_ipsec_xml,
+    sync_hkcu_credentials_from_hklm,
 )
 
 _LOG_PATTERNS = (
@@ -248,11 +249,15 @@ def cmd_doctor(
     in_com = any(t.casefold() == target.casefold() for t in tunnels)
     if in_com and reg_profile:
         gw_label = reg_profile.remote_gw or "<unset>"
+        hkcu_ready = reg_profile.has_usable_hkcu_credentials
+        saved_pass_label = (
+            "yes" if hkcu_ready else ("hklm-only" if reg_profile.has_hklm_saved_creds else "no")
+        )
         print(
             f"[OK] Target tunnel `{target}`: registered (gateway={gw_label}, "
             f"ikev={reg_profile.ike_version}, modecfg={reg_profile.modecfg}, "
             f"psk={'set' if reg_profile.has_auth_key else 'unset'}, "
-            f"saved_pass={'yes' if reg_profile.save_password == 1 else 'no'})"
+            f"saved_pass={saved_pass_label})"
         )
         if reg_profile.ike_version != 2:
             print(
@@ -263,12 +268,20 @@ def cmd_doctor(
                 f"[WARN] Target tunnel `{target}`: AuthKey is unset -> "
                 "run `just setup-import` to re-import PSK"
             )
-        if reg_profile.ike_version == 2 and reg_profile.save_password != 1:
-            print(
-                f"[WARN] Target tunnel `{target}`: FortiClient 7.4 IKEv2 EAP headless COM "
-                "connect requires saved credentials -> set VPN_USERNAME & VPN_PASSWORD in .env "
-                "and run `just setup-import`, or check 'Save Password' once in FortiClient GUI"
-            )
+        if reg_profile.ike_version == 2 and not hkcu_ready:
+            if reg_profile.has_hklm_saved_creds:
+                print(
+                    f"[WARN] Target tunnel `{target}`: HKLM has encrypted credentials but HKCU "
+                    "is not synced yet -> `just up` or `just setup-import` will sync them to "
+                    "HKCU without UAC"
+                )
+            else:
+                print(
+                    f"[WARN] Target tunnel `{target}`: FortiClient 7.4 IKEv2 EAP headless COM "
+                    "connect requires saved credentials -> set VPN_USERNAME & VPN_PASSWORD in "
+                    ".env and run `just setup-import`, or check 'Save Password' once in "
+                    "FortiClient GUI"
+                )
     elif in_com:
         print(f"[OK] Target tunnel `{target}`: present in COM GetTunnelList()")
     elif com_ok:
@@ -435,6 +448,9 @@ def _import_profile_from_config(
         print(f"FCConfig.exe import failed (exit={res.returncode}).")
         _print_fcconfig_output(res)
         return None
+
+    if sync_hkcu_credentials_from_hklm(cfg.connection_name):
+        print(f"Synced encrypted FortiClient credentials for `{cfg.connection_name}` to HKCU.")
 
     return res
 
@@ -637,6 +653,16 @@ def cmd_up(
         return 0
 
     reg_profile = read_registry_tunnel_profile(target)
+    if (
+        auto_setup
+        and reg_profile is not None
+        and reg_profile.has_hklm_saved_creds
+        and not reg_profile.has_usable_hkcu_credentials
+    ):
+        if sync_hkcu_credentials_from_hklm(target):
+            print(f"Synced encrypted FortiClient credentials for `{target}` from HKLM to HKCU.")
+            reg_profile = read_registry_tunnel_profile(target)
+
     has_saved_password = reg_profile is not None and reg_profile.save_password == 1
     needs_prompt_upfront = (
         not no_prompt
@@ -728,9 +754,13 @@ def cmd_down(
     target = tunnel or cfg.connection_name
     try:
         active = vpn_client.get_active_tunnel()
-        if not tunnel and active and not vpn_client.is_connected(target):
+        connected = vpn_client.is_connected(target)
+        if not tunnel and active and not connected:
             target = active
-        if not vpn_client.is_connected(target):
+            connected = vpn_client.is_connected(target)
+        is_active = bool(active) and active.casefold() == target.casefold()
+        idle = vpn_client.is_idle(target)
+        if not connected and not is_active and not idle:
             print(f"Tunnel `{target}` is already disconnected.")
             return 0
         disconnected = vpn_client.disconnect(
@@ -738,11 +768,12 @@ def cmd_down(
             timeout=timeout,
             on_event=lambda msg: print(f"  [COM] {msg}"),
         )
+        still_connected = vpn_client.is_connected(target) if disconnected else True
     except FortiComError as exc:
         print(f"Error: {exc}")
         return 1
 
-    if disconnected:
+    if disconnected and not still_connected:
         print(f"VPN `{target}` disconnected.")
         return 0
     print(f"Disconnect timed out for `{target}`; check `just status`.")
@@ -838,6 +869,11 @@ def cmd_show_config(cfg: VpnConfig, *, xml: bool = False) -> int:
         print(
             f"UDP Port:        {profile.udp_port} | DPD: {profile.dpd} | "
             f"PromptUsername: {profile.prompt_username} | SavePass: {profile.save_password}"
+        )
+        print(
+            "Creds HKLM/HKCU: "
+            f"{'set' if profile.has_hklm_saved_creds else 'unset'} / "
+            f"{'set' if profile.has_hkcu_saved_creds else 'unset'}"
         )
         print(
             f"KeyLife P1/P2:   {profile.key_life_p1}s / {profile.key_life_p2}s | "

@@ -303,7 +303,10 @@ class FortiVpnComClient:
             deadline = self._clock() + max(timeout, 1)
             while self._clock() < deadline:
                 self._event_pumper(poll_interval)
-                if sink.disconnected or not self.is_connected(tunnel_name):
+                if not self.is_connected(tunnel_name) and (
+                    sink.disconnected
+                    or self.get_active_tunnel().casefold() != tunnel_name.casefold()
+                ):
                     return True
             return not self.is_connected(tunnel_name)
         finally:

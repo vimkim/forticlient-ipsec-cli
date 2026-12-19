@@ -223,3 +223,54 @@ def test_disconnect_waits_for_event() -> None:
     assert client.disconnect("vpn_ipsec", timeout=5) is True
     assert com.disconnect_calls == ["vpn_ipsec"]
     assert advise.disconnected is True
+
+
+def test_disconnect_waits_for_is_connected_false_even_after_event() -> None:
+    com = FakeComVpn(connected=True)
+    advise = FakeAdvise()
+    clock = FakeClock(step=0.5)
+    step = 0
+
+    def bind(obj: Any, sink: Any) -> FakeAdvise:
+        obj.sink = sink
+        return advise
+
+    def pump(_interval: float) -> None:
+        nonlocal step
+        step += 1
+        clock.advance()
+        if step == 1:
+            # OnDisconnect arrives while IsConnected() still reports True.
+            com.sink.OnDisconnect("vpn_ipsec")
+        elif step == 2:
+            com.connected = False
+            com.active = ""
+
+    client = FortiVpnComClient(com_obj=com, event_binder=bind, event_pumper=pump, clock=clock)
+    assert client.disconnect("vpn_ipsec", timeout=5) is True
+    assert step == 2
+    assert advise.disconnected is True
+
+
+def test_disconnect_waits_for_active_tunnel_clear_when_not_connected() -> None:
+    com = FakeComVpn(connected=False)
+    com.active = "vpn_ipsec"
+    advise = FakeAdvise()
+    clock = FakeClock(step=0.5)
+    step = 0
+
+    def bind(obj: Any, sink: Any) -> FakeAdvise:
+        obj.sink = sink
+        return advise
+
+    def pump(_interval: float) -> None:
+        nonlocal step
+        step += 1
+        clock.advance()
+        if step == 2:
+            com.active = ""
+
+    client = FortiVpnComClient(com_obj=com, event_binder=bind, event_pumper=pump, clock=clock)
+    assert client.disconnect("vpn_ipsec", timeout=5) is True
+    assert step == 2
+    assert advise.disconnected is True

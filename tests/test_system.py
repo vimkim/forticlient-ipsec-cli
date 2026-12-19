@@ -11,24 +11,41 @@ import pytest
 from forticlient_ipsec_cli.config import VpnConfig
 from forticlient_ipsec_cli.forticom import TunnelStatus
 from forticlient_ipsec_cli.profile import RegistryTunnelProfile
-from forticlient_ipsec_cli.system import cmd_setup, cmd_up
+from forticlient_ipsec_cli.system import cmd_doctor, cmd_down, cmd_setup, cmd_up
 
 
 class _FakeOnboardingClient:
     def __init__(self, initial_tunnels: list[str] | None = None) -> None:
         self.tunnels = list(initial_tunnels or [])
         self.connected = False
+        self.idle = False
+        self.active_tunnel = ""
         self.connect_calls: list[str] = []
+        self.disconnect_calls: list[str] = []
 
     def get_tunnel_list(self) -> list[str]:
         return list(self.tunnels)
 
+    def get_active_tunnel(self) -> str:
+        return self.active_tunnel
+
     def is_connected(self, tunnel_name: str) -> bool:
         return self.connected and tunnel_name in self.tunnels
+
+    def is_idle(self, tunnel_name: str) -> bool:
+        return self.idle and tunnel_name in self.tunnels
 
     def connect(self, tunnel_name: str, **_kwargs: Any) -> bool:
         self.connect_calls.append(tunnel_name)
         self.connected = True
+        self.active_tunnel = tunnel_name
+        return True
+
+    def disconnect(self, tunnel_name: str, **_kwargs: Any) -> bool:
+        self.disconnect_calls.append(tunnel_name)
+        self.connected = False
+        self.idle = False
+        self.active_tunnel = ""
         return True
 
     def get_status(self, tunnel_name: str) -> TunnelStatus:
@@ -60,6 +77,9 @@ def test_cmd_up_auto_imports_missing_tunnel_and_connects(
         return subprocess.CompletedProcess(["FCConfig.exe"], 0, stdout="", stderr="")
 
     monkeypatch.setattr("forticlient_ipsec_cli.system.import_profile_xml", fake_import_xml)
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.sync_hkcu_credentials_from_hklm", lambda _n: False
+    )
     monkeypatch.setattr(
         "forticlient_ipsec_cli.system.read_registry_tunnel_profile", lambda _n: None
     )
@@ -126,6 +146,11 @@ def test_cmd_setup_auto_imports_and_forces_reimport(
         return subprocess.CompletedProcess(["FCConfig.exe"], 0, stdout="", stderr="")
 
     monkeypatch.setattr("forticlient_ipsec_cli.system.import_profile_xml", fake_import_xml)
+    sync_calls: list[str] = []
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.sync_hkcu_credentials_from_hklm",
+        lambda name: sync_calls.append(name) or True,
+    )
     monkeypatch.setattr(
         "forticlient_ipsec_cli.system.get_service_info",
         lambda _name="FA_Scheduler": {"Status": "Running", "StartType": "Automatic"},
@@ -141,10 +166,14 @@ def test_cmd_setup_auto_imports_and_forces_reimport(
 
     assert cmd_setup(cfg, import_profile=False, client=client) == 0  # type: ignore[arg-type]
     assert import_count == 1
-    assert "Tunnel `vpn_ipsec` is ready in FortiClient." in capsys.readouterr().out
+    assert sync_calls == ["vpn_ipsec"]
+    setup_out = capsys.readouterr().out
+    assert "Synced encrypted FortiClient credentials for `vpn_ipsec` to HKCU." in setup_out
+    assert "Tunnel `vpn_ipsec` is ready in FortiClient." in setup_out
 
     assert cmd_setup(cfg, import_profile=True, client=client) == 0  # type: ignore[arg-type]
     assert import_count == 2
+    assert sync_calls == ["vpn_ipsec", "vpn_ipsec"]
 
 
 def test_cmd_up_reports_fcconfig_error_output_even_on_zero_exit(
@@ -210,3 +239,129 @@ def test_cmd_up_skips_prompt_when_save_password_enabled(
     )
     assert rc == 0
     assert client.connect_calls == ["vpn_ipsec"]
+
+
+def test_cmd_up_syncs_hklm_creds_to_hkcu_when_auto_setup_enabled(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    client = _FakeOnboardingClient(initial_tunnels=["vpn_ipsec"])
+    synced = False
+
+    def fake_read_profile(_n: str) -> RegistryTunnelProfile:
+        return RegistryTunnelProfile(
+            name="vpn_ipsec",
+            remote_gw="vpn.example.com",
+            ike_version=2,
+            prompt_username=0,
+            has_auth_key=True,
+            save_password=1 if synced else 0,
+            has_hklm_saved_creds=True,
+            has_hkcu_saved_creds=synced,
+        )
+
+    sync_calls: list[str] = []
+
+    def fake_sync(name: str) -> bool:
+        nonlocal synced
+        sync_calls.append(name)
+        synced = True
+        return True
+
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.read_registry_tunnel_profile", fake_read_profile
+    )
+    monkeypatch.setattr("forticlient_ipsec_cli.system.sync_hkcu_credentials_from_hklm", fake_sync)
+    monkeypatch.setattr("forticlient_ipsec_cli.system.get_vpn_adapter_status", lambda: None)
+
+    cfg = VpnConfig(connection_name="vpn_ipsec", username="alice", password="pw")
+    rc_no_auto = cmd_up(
+        cfg,
+        no_prompt=True,
+        auto_setup=False,
+        client=client,  # type: ignore[arg-type]
+    )
+    assert rc_no_auto == 0
+    assert sync_calls == []
+
+    client.connected = False
+    rc_auto = cmd_up(
+        cfg,
+        no_prompt=True,
+        auto_setup=True,
+        client=client,  # type: ignore[arg-type]
+    )
+    out = capsys.readouterr().out
+    assert rc_auto == 0
+    assert sync_calls == ["vpn_ipsec"]
+    assert "Synced encrypted FortiClient credentials for `vpn_ipsec` from HKLM to HKCU." in out
+
+
+def test_cmd_doctor_reports_hklm_only_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fc_dir = tmp_path / "FortiClient"
+    fc_dir.mkdir()
+    (fc_dir / "fccomintdll.dll").write_text("", encoding="utf-8")
+
+    client = _FakeOnboardingClient(initial_tunnels=["vpn_ipsec"])
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.get_forticlient_version", lambda _dir: "7.4.3.4726"
+    )
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.get_service_info",
+        lambda _name="FA_Scheduler": {"Status": "Running", "StartType": "Automatic"},
+    )
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.read_registry_tunnel_profile",
+        lambda _n: RegistryTunnelProfile(
+            name="vpn_ipsec",
+            remote_gw="vpn.example.com",
+            ike_version=2,
+            modecfg=1,
+            has_auth_key=True,
+            save_password=1,
+            has_hklm_saved_creds=True,
+            has_hkcu_saved_creds=False,
+        ),
+    )
+    monkeypatch.setattr("forticlient_ipsec_cli.system.get_vpn_adapter_status", lambda: None)
+    monkeypatch.setattr("forticlient_ipsec_cli.system.get_forticlient_processes", lambda: [])
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.socket.getaddrinfo",
+        lambda *_args, **_kwargs: [(0, 0, 0, "", ("192.0.2.1", 500))],
+    )
+
+    cfg = VpnConfig(connection_name="vpn_ipsec", gateway="vpn.example.com", forticlient_dir=fc_dir)
+    rc = cmd_doctor(cfg, tmp_path / "missing.env", client=client)  # type: ignore[arg-type]
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "saved_pass=hklm-only" in out
+    assert "HKLM has encrypted credentials but HKCU is not synced yet" in out
+
+
+def test_cmd_down_disconnects_active_or_idle_tunnel_and_verifies_state(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cfg = VpnConfig(connection_name="vpn_ipsec")
+
+    idle_client = _FakeOnboardingClient(initial_tunnels=["vpn_ipsec"])
+    idle_client.idle = True
+    assert cmd_down(cfg, client=idle_client) == 0  # type: ignore[arg-type]
+    assert idle_client.disconnect_calls == ["vpn_ipsec"]
+    assert "VPN `vpn_ipsec` disconnected." in capsys.readouterr().out
+
+    active_client = _FakeOnboardingClient(initial_tunnels=["vpn_ipsec"])
+    active_client.active_tunnel = "vpn_ipsec"
+    assert cmd_down(cfg, tunnel="vpn_ipsec", client=active_client) == 0  # type: ignore[arg-type]
+    assert active_client.disconnect_calls == ["vpn_ipsec"]
+    assert "VPN `vpn_ipsec` disconnected." in capsys.readouterr().out
+
+    class _StillConnectedClient(_FakeOnboardingClient):
+        def disconnect(self, tunnel_name: str, **_kwargs: Any) -> bool:
+            self.disconnect_calls.append(tunnel_name)
+            return True
+
+    stuck_client = _StillConnectedClient(initial_tunnels=["vpn_ipsec"])
+    stuck_client.connected = True
+    assert cmd_down(cfg, client=stuck_client) == 1  # type: ignore[arg-type]
+    assert "Disconnect timed out for `vpn_ipsec`" in capsys.readouterr().out

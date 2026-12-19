@@ -19,6 +19,7 @@ from forticlient_ipsec_cli.config import VpnConfig
 _REDACTED = "<REDACTED>"
 _HKLM_TUNNELS_BASE = r"SOFTWARE\Fortinet\FortiClient\IPSec\Tunnels"
 _HKCU_TUNNELS_BASE = r"SOFTWARE\Fortinet\FortiClient\IPSec\Tunnels"
+_ENCRYPTED_PREFIXES = ("EncLM ", "EncCU ", "Enc2 ", "Enc ")
 
 _CIPHER_MAP = {
     "aes256": "AES256",
@@ -61,8 +62,15 @@ class RegistryTunnelProfile:
     has_auth_key: bool = False
     save_username: int | None = None
     save_password: int | None = None
+    has_hklm_saved_creds: bool = False
+    has_hkcu_saved_creds: bool = False
     p1_proposals: tuple[tuple[str, str], ...] = ()
     p2_proposals: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def has_usable_hkcu_credentials(self) -> bool:
+        """Return True if HKCU has both saved credentials and `SavePass=1`."""
+        return self.has_hkcu_saved_creds and self.save_password == 1
 
 
 def _as_int(value: Any) -> int | None:
@@ -139,6 +147,8 @@ def read_registry_tunnel_profile(
     hkcu = raw.get("hkcu", {})
     hkcu_p1 = raw.get("hkcu_p1", {})
     has_auth_key = bool(p1.get("AuthKey"))
+    has_hklm_saved_creds = bool(p1.get("User")) and bool(p1.get("Pass"))
+    has_hkcu_saved_creds = bool(hkcu_p1.get("User")) and bool(hkcu_p1.get("Pass"))
     save_password = _as_int(hkcu_p1.get("SavePass"))
     if save_password is None:
         save_password = _as_int(p1.get("SavePass"))
@@ -161,9 +171,58 @@ def read_registry_tunnel_profile(
         has_auth_key=has_auth_key,
         save_username=_as_int(hkcu.get("save_username")),
         save_password=save_password,
+        has_hklm_saved_creds=has_hklm_saved_creds,
+        has_hkcu_saved_creds=has_hkcu_saved_creds,
         p1_proposals=tuple((str(e), str(a)) for e, a in raw.get("p1_proposals", ())),
         p2_proposals=tuple((str(e), str(a)) for e, a in raw.get("p2_proposals", ())),
     )
+
+
+def _winreg_write_hkcu_credentials(tunnel_name: str, username: str, encrypted_pass: str) -> None:
+    import winreg
+
+    tunnel_key = f"{_HKCU_TUNNELS_BASE}\\{tunnel_name}"
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, tunnel_key, 0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, "save_username", 0, winreg.REG_DWORD, 1)
+        winreg.SetValueEx(key, "show_remember_password", 0, winreg.REG_DWORD, 1)
+
+    with winreg.CreateKeyEx(
+        winreg.HKEY_CURRENT_USER, f"{tunnel_key}\\P1", 0, winreg.KEY_SET_VALUE
+    ) as p1_key:
+        winreg.SetValueEx(p1_key, "User", 0, winreg.REG_SZ, username)
+        winreg.SetValueEx(p1_key, "Pass", 0, winreg.REG_SZ, encrypted_pass)
+        winreg.SetValueEx(p1_key, "SavePass", 0, winreg.REG_DWORD, 1)
+        winreg.SetValueEx(p1_key, "promptusername", 0, winreg.REG_DWORD, 0)
+
+
+def sync_hkcu_credentials_from_hklm(
+    tunnel_name: str,
+    *,
+    reg_reader: Callable[[str], dict[str, Any] | None] | None = None,
+    hkcu_writer: Callable[[str, str, str], None] | None = None,
+) -> bool:
+    """Copy FortiClient-encrypted credentials from HKLM to HKCU without elevation."""
+    reader = reg_reader or _winreg_read_tree
+    raw = reader(tunnel_name)
+    if raw is None:
+        return False
+
+    p1 = raw.get("p1", {})
+    hklm_user = str(p1.get("User") or "").strip()
+    hklm_pass = str(p1.get("Pass") or "").strip()
+    hklm_save_pass = _as_int(p1.get("SavePass"))
+
+    if (
+        not hklm_user
+        or not hklm_pass
+        or hklm_save_pass != 1
+        or not hklm_pass.startswith(_ENCRYPTED_PREFIXES)
+    ):
+        return False
+
+    writer = hkcu_writer or _winreg_write_hkcu_credentials
+    writer(tunnel_name, hklm_user, hklm_pass)
+    return True
 
 
 def format_forticlient_proposals(proposal_spec: str) -> list[str]:
