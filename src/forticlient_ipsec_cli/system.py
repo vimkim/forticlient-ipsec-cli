@@ -321,7 +321,7 @@ def cmd_doctor(
         print("[WARN] VPN_GATEWAY: not set in .env and no RemoteGW in registry profile")
 
     if env_file.is_file():
-        values = dotenv_values(env_file)
+        values = dotenv_values(env_file, interpolate=False)
         has_gw = bool((values.get("VPN_GATEWAY") or os.environ.get("VPN_GATEWAY", "")).strip())
         has_psk = bool(
             (

@@ -41,6 +41,17 @@ def test_parser_subcommands_and_flags() -> None:
     assert args_xml.command == "show-config"
     assert args_xml.xml is True
 
+    args_init = parser.parse_args(["init", "--global", "--advanced", "--import-profile"])
+    assert args_init.command == "init"
+    assert args_init.use_global is True
+    assert args_init.use_local is False
+    assert args_init.advanced is True
+    assert args_init.import_profile is True
+
+    args_init_local = parser.parse_args(["init", "--local"])
+    assert args_init_local.use_local is True
+    assert args_init_local.use_global is False
+
 
 def test_main_show_config_xml_redacts_secrets(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -137,4 +148,25 @@ def test_main_show_config_uses_appdata_env_fallback(
     assert f"Env File:        {appdata_env}" in out
     assert "Connection Name: global_ipsec" in out
     assert "top-secret" not in out
+    assert "<REDACTED>" in out
+
+
+def test_main_init_dispatch_writes_env_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target_env = tmp_path / "office.env"
+    answers = iter(["office_vpn", "1", "vpn.office.example", "alice", "n", "n", "y"])
+    secrets = iter(["psk-${KEEP}", "pw-#1"])
+
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
+    monkeypatch.setattr("getpass.getpass", lambda _prompt: next(secrets))
+
+    rc = main(["--env-file", str(target_env), "init"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert target_env.is_file()
+    assert "psk-${KEEP}" not in out
+    assert "pw-#1" not in out
     assert "<REDACTED>" in out

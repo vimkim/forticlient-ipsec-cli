@@ -23,6 +23,10 @@ install-editable:
 uninstall:
     uv tool uninstall forticlient-ipsec-cli
 
+# Interactively create or update .env configuration
+init *args:
+    uv run forticlient-ipsec init {{args}}
+
 # Check FortiClient profile/service readiness (auto-imports from .env if missing)
 setup *args:
     uv run forticlient-ipsec setup {{args}}

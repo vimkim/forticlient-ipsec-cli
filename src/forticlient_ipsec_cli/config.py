@@ -111,6 +111,41 @@ def resolve_env_file(env_file: Path | None = None, *, cwd: Path | None = None) -
     return local_env
 
 
+def resolve_init_env_path(
+    env_file: Path | None = None,
+    *,
+    use_global: bool = False,
+    use_local: bool = False,
+    cwd: Path | None = None,
+) -> Path:
+    """Resolve target `.env` path for `init` wizard."""
+    if use_global and use_local:
+        raise ConfigError("Cannot use --global and --local together.")
+    if env_file is not None:
+        if use_global or use_local:
+            raise ConfigError("Cannot combine --env-file with --global or --local.")
+        return env_file
+    if use_global:
+        return get_user_env_path()
+
+    base = cwd or Path.cwd()
+    if use_local:
+        return base / ".env"
+
+    local_env = base / ".env"
+    if local_env.is_file():
+        return local_env
+
+    user_env = get_user_env_path()
+    if user_env.is_file():
+        return user_env
+
+    if (base / ".env.example").is_file():
+        return local_env
+
+    return user_env
+
+
 def load_config(
     env_file: Path | None = None,
     *,
@@ -122,7 +157,7 @@ def load_config(
     merged: dict[str, str] = {}
 
     if target_env.is_file():
-        for key, value in dotenv_values(target_env).items():
+        for key, value in dotenv_values(target_env, interpolate=False).items():
             if value is not None:
                 merged[key] = value
 

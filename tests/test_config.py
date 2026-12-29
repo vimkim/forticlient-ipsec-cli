@@ -196,3 +196,19 @@ def test_load_config_falls_back_to_appdata_env(
     cfg = load_config(None)
     assert cfg.connection_name == "global_ipsec"
     assert cfg.gateway == "vpn.example.com"
+
+
+def test_load_config_preserves_literal_dollar_brace_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_vpn_env(monkeypatch)
+    monkeypatch.setenv("FOO", "should-not-expand")
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "PRESHARED_KEY='abc${FOO}xyz'\nVPN_PASSWORD='pw${BAR:-def}'\n",
+        encoding="utf-8",
+    )
+
+    cfg = load_config(env_file)
+    assert cfg.preshared_key == "abc${FOO}xyz"
+    assert cfg.password == "pw${BAR:-def}"

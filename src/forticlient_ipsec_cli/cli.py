@@ -6,7 +6,12 @@ import argparse
 import sys
 from pathlib import Path
 
-from forticlient_ipsec_cli.config import ConfigError, load_config, resolve_env_file
+from forticlient_ipsec_cli.config import (
+    ConfigError,
+    load_config,
+    resolve_env_file,
+    resolve_init_env_path,
+)
 from forticlient_ipsec_cli.system import (
     cmd_doctor,
     cmd_down,
@@ -17,6 +22,7 @@ from forticlient_ipsec_cli.system import (
     cmd_status,
     cmd_up,
 )
+from forticlient_ipsec_cli.wizard import run_init_wizard
 
 
 def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
@@ -40,6 +46,33 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     )
 
     sub = parser.add_subparsers(dest="command", required=True)
+
+    init_parser = sub.add_parser(
+        "init", help="Interactively create or update .env VPN configuration"
+    )
+    init_target = init_parser.add_mutually_exclusive_group()
+    init_target.add_argument(
+        "--global",
+        dest="use_global",
+        action="store_true",
+        help="Write to user-level %%APPDATA%%/forticlient-ipsec-cli/.env",
+    )
+    init_target.add_argument(
+        "--local",
+        dest="use_local",
+        action="store_true",
+        help="Write to ./.env in the current directory",
+    )
+    init_parser.add_argument(
+        "--advanced",
+        action="store_true",
+        help="Also prompt for advanced IKE/ESP and connection options",
+    )
+    init_parser.add_argument(
+        "--import-profile",
+        action="store_true",
+        help="Import profile into FortiClient via FCConfig.exe immediately after saving",
+    )
 
     sub.add_parser("doctor", help="Check FortiClient, COM API, adapter, DNS, and .env readiness")
     sub.add_parser("list", help="List configured FortiClient IPsec tunnels")
@@ -102,9 +135,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    resolved_env_file = resolve_env_file(args.env_file)
-
     try:
+        if args.command == "init":
+            target_env = resolve_init_env_path(
+                args.env_file,
+                use_global=args.use_global,
+                use_local=args.use_local,
+            )
+            return run_init_wizard(
+                target_env,
+                advanced=args.advanced,
+                import_profile=args.import_profile,
+                import_runner=lambda p: cmd_setup(load_config(p), import_profile=True),
+            )
+        resolved_env_file = resolve_env_file(args.env_file)
         if args.command == "doctor":
             cfg = load_config(resolved_env_file)
             return cmd_doctor(cfg, resolved_env_file)

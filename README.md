@@ -35,9 +35,9 @@
    ```powershell
    git clone https://github.com/vimkim/forticlient-ipsec-cli.git
    cd forticlient-ipsec-cli
-   Copy-Item .env.example .env
+   just init
    ```
-   `.env`에 `VPN_CONNECTION_NAME`, `VPN_GATEWAY`, `PRESHARED_KEY`를 입력합니다. **FortiClient 7.4 IKEv2 EAP** 환경에서 GUI 없이 `just up`을 사용하려면 `VPN_USERNAME`, `VPN_PASSWORD`도 함께 입력해 프로파일 임포트 시 암호화된 자격증명(`SavePass=1`)이 저장되도록 하세요(또는 FortiClient GUI에서 **Save Password**를 체크해 1회 연결).
+   대화형 마법사(`just init` / `fcvpn init`)가 `VPN_CONNECTION_NAME`, `VPN_GATEWAY`, `PRESHARED_KEY`, 계정 정보 등을 단계별로 입력받아 `.env`를 생성합니다(또는 `Copy-Item .env.example .env` 후 직접 편집). **FortiClient 7.4 IKEv2 EAP** 환경에서 GUI 없이 `just up`을 사용하려면 `VPN_USERNAME`, `VPN_PASSWORD`도 함께 입력해 프로파일 임포트 시 암호화된 자격증명(`SavePass=1`)이 저장되도록 하세요(또는 FortiClient GUI에서 **Save Password**를 체크해 1회 연결).
 
 3. **의존성 동기화 및 첫 연결**
    ```powershell
@@ -67,6 +67,7 @@
 
 | 명령 (`just`) | 전역 CLI | 설명 |
 | --- | --- | --- |
+| `just init` | `fcvpn init` | 대화형 마법사로 `.env` 설정 파일 생성/수정 (`--global`, `--local`, `--advanced`, `--import-profile`) |
 | `just up` | `fcvpn up` | GUI 없이 IPsec VPN 연결 (프로파일 미등록 시 자동 임포트) |
 | `just up-otp` | `fcvpn up --otp` | 비밀번호 뒤에 붙일 OTP 코드를 입력받아 연결 |
 | `just up-saved` | `fcvpn up --no-prompt` | 대화형 프롬프트 없이 `.env` 또는 저장된 자격증명으로 연결 |

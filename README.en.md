@@ -35,9 +35,9 @@
    ```powershell
    git clone https://github.com/vimkim/forticlient-ipsec-cli.git
    cd forticlient-ipsec-cli
-   Copy-Item .env.example .env
+   just init
    ```
-   Set `VPN_CONNECTION_NAME`, `VPN_GATEWAY`, and `PRESHARED_KEY` in `.env`. For **FortiClient 7.4 IKEv2 EAP** headless `just up`, also set `VPN_USERNAME` and `VPN_PASSWORD` so `FCConfig.exe` stores encrypted saved credentials (`SavePass=1`) on import (or check **Save Password** once in the FortiClient GUI).
+   The interactive wizard (`just init` / `fcvpn init`) prompts for `VPN_CONNECTION_NAME`, `VPN_GATEWAY`, `PRESHARED_KEY`, credentials, and optional settings to write `.env` (or copy `.env.example` to `.env` manually). For **FortiClient 7.4 IKEv2 EAP** headless `just up`, also set `VPN_USERNAME` and `VPN_PASSWORD` so `FCConfig.exe` stores encrypted saved credentials (`SavePass=1`) on import (or check **Save Password** once in the FortiClient GUI).
 
 3. **Sync dependencies and connect**
    ```powershell
@@ -67,6 +67,7 @@ All commands work via the global CLI (`fcvpn` or `forticlient-ipsec`) and via `j
 
 | Command (`just`) | Global CLI | Description |
 | --- | --- | --- |
+| `just init` | `fcvpn init` | Interactively create or update `.env` (`--global`, `--local`, `--advanced`, `--import-profile`) |
 | `just up` | `fcvpn up` | Connect headlessly to the IPsec tunnel (auto-imports profile if missing) |
 | `just up-otp` | `fcvpn up --otp` | Prompt for an OTP suffix appended to the password before connecting |
 | `just up-saved` | `fcvpn up --no-prompt` | Connect non-interactively using `.env` or saved FortiClient credentials |
