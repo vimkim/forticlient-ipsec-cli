@@ -1,0 +1,153 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "How forticlient-ipsec-cli works",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "output": "how-it-works.html",
+    "repository": {
+      "url": "https://github.com/vimkim/forticlient-ipsec-cli.git",
+      "provider": "github",
+      "revision": "58b0ef3a5c19562fb5578671ad04689247bfabd8"
+    },
+    "legend": {
+      "entries": {
+        "frontend": { "label": "CLI entry" },
+        "backend": { "label": "Config & COM" },
+        "security": { "label": "Elevated import" },
+        "external": { "label": "Windows service" },
+        "database": { "label": "Active tunnel" }
+      }
+    }
+  },
+  "lanes": [
+    { "id": "cli", "label": "CLI & Config" },
+    { "id": "com", "label": "Headless COM Control" },
+    { "id": "setup", "label": "One-Time Profile Setup", "variant": "exception" }
+  ],
+  "phases": [
+    { "id": "load", "label": "1. Load & Check", "fromCol": 0, "toCol": 1 },
+    { "id": "control", "label": "2. COM Tunnel Control", "fromCol": 2, "toCol": 3, "variant": "emphasis" },
+    { "id": "live", "label": "3. Active Tunnel", "fromCol": 4, "toCol": 4, "variant": "dashed" }
+  ],
+  "mainPath": [
+    "cli_cmd",
+    "env_cfg",
+    "com_client",
+    "fa_scheduler",
+    "tunnel_up"
+  ],
+  "nodes": [
+    {
+      "id": "cli_cmd",
+      "lane": "cli",
+      "col": 0,
+      "type": "frontend",
+      "label": "fcvpn / just",
+      "sublabel": "init, up, down, status",
+      "sources": [
+        { "path": "src/forticlient_ipsec_cli/cli.py", "line": 28, "end_line": 130 },
+        { "path": "src/forticlient_ipsec_cli/cli.py", "line": 133, "end_line": 198 }
+      ]
+    },
+    {
+      "id": "env_cfg",
+      "lane": "cli",
+      "col": 1,
+      "type": "backend",
+      "label": "Config Loader",
+      "sublabel": ".env search order",
+      "sources": [
+        { "path": "src/forticlient_ipsec_cli/config.py", "line": 94, "end_line": 112 },
+        { "path": "src/forticlient_ipsec_cli/config.py", "line": 149, "end_line": 204 }
+      ]
+    },
+    {
+      "id": "com_client",
+      "lane": "com",
+      "col": 2,
+      "type": "backend",
+      "label": "FortiClient.VPN",
+      "sublabel": "COM IVPN + events",
+      "sources": [
+        { "path": "src/forticlient_ipsec_cli/forticom.py", "line": 165, "end_line": 204 },
+        { "path": "src/forticlient_ipsec_cli/forticom.py", "line": 249, "end_line": 286 }
+      ]
+    },
+    {
+      "id": "fa_scheduler",
+      "lane": "com",
+      "col": 3,
+      "type": "external",
+      "label": "FA_Scheduler",
+      "sublabel": "IKEv2 PSK + EAP",
+      "sources": [
+        { "path": "src/forticlient_ipsec_cli/system.py", "line": 77, "end_line": 88 },
+        { "path": "src/forticlient_ipsec_cli/system.py", "line": 601, "end_line": 745 }
+      ]
+    },
+    {
+      "id": "tunnel_up",
+      "lane": "com",
+      "col": 4,
+      "type": "database",
+      "label": "IPsec Tunnel",
+      "sublabel": "adapter, routes, DNS",
+      "sources": [
+        { "path": "src/forticlient_ipsec_cli/system.py", "line": 99, "end_line": 128 },
+        { "path": "src/forticlient_ipsec_cli/system.py", "line": 735, "end_line": 745 }
+      ]
+    },
+    {
+      "id": "profile_import",
+      "lane": "setup",
+      "col": 1,
+      "type": "security",
+      "label": "Profile Import",
+      "sublabel": "FCConfig.exe (1x UAC)",
+      "sources": [
+        { "path": "src/forticlient_ipsec_cli/profile.py", "line": 251, "end_line": 265 },
+        { "path": "src/forticlient_ipsec_cli/profile.py", "line": 383, "end_line": 460 }
+      ]
+    },
+    {
+      "id": "hkcu_sync",
+      "lane": "setup",
+      "col": 2,
+      "type": "backend",
+      "label": "HKCU Cred Sync",
+      "sublabel": "copy encrypted creds",
+      "sources": [
+        { "path": "src/forticlient_ipsec_cli/profile.py", "line": 198, "end_line": 226 }
+      ]
+    }
+  ],
+  "edges": [
+    { "id": "cli-to-cfg", "from": "cli_cmd", "to": "env_cfg", "label": "resolve .env", "variant": "default" },
+    { "id": "cfg-to-com", "from": "env_cfg", "to": "com_client", "label": "just up", "variant": "emphasis" },
+    { "id": "cfg-to-import", "from": "env_cfg", "to": "profile_import", "label": "profile missing", "variant": "security", "role": "branch" },
+    { "id": "import-to-sync", "from": "profile_import", "to": "hkcu_sync", "label": "SavePass=1", "variant": "dashed", "role": "branch" },
+    { "id": "sync-to-com", "from": "hkcu_sync", "to": "com_client", "label": "connect ready", "variant": "dashed", "role": "branch" },
+    { "id": "com-to-svc", "from": "com_client", "to": "fa_scheduler", "label": "Connect(tunnel)", "variant": "emphasis" },
+    { "id": "svc-to-tunnel", "from": "fa_scheduler", "to": "tunnel_up", "label": "OnConnect", "variant": "emphasis" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "GUI Bypassed",
+      "items": [
+        "Skips FortiClient.exe and FortiTray.exe Electron processes",
+        "Run #2 onward needs no UAC prompt or GUI window"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "FortiClient 7.4 EAP",
+      "items": [
+        "Headless COM requires SavePass=1 saved credentials",
+        "Set VPN_USERNAME and VPN_PASSWORD, then run just setup-import"
+      ]
+    }
+  ]
+}
