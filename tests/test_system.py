@@ -11,7 +11,15 @@ import pytest
 from forticlient_ipsec_cli.config import VpnConfig
 from forticlient_ipsec_cli.forticom import TunnelStatus
 from forticlient_ipsec_cli.profile import RegistryTunnelProfile
-from forticlient_ipsec_cli.system import cmd_doctor, cmd_down, cmd_setup, cmd_up
+from forticlient_ipsec_cli.system import (
+    _PS_UTF8_PREAMBLE,
+    _decode_log_bytes,
+    _run_powershell_json,
+    cmd_doctor,
+    cmd_down,
+    cmd_setup,
+    cmd_up,
+)
 
 
 class _FakeOnboardingClient:
@@ -365,3 +373,174 @@ def test_cmd_down_disconnects_active_or_idle_tunnel_and_verifies_state(
     stuck_client.connected = True
     assert cmd_down(cfg, client=stuck_client) == 1  # type: ignore[arg-type]
     assert "Disconnect timed out for `vpn_ipsec`" in capsys.readouterr().out
+
+
+def test_run_powershell_json_forces_utf8_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        captured_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout='"이더넷 3"\r\n', stderr="")
+
+    monkeypatch.setattr("forticlient_ipsec_cli.system.subprocess.run", fake_run)
+    result = _run_powershell_json("(Get-NetAdapter).Name | ConvertTo-Json -Compress")
+
+    assert result == "이더넷 3"
+    assert len(captured_cmds) == 1
+    assert captured_cmds[0][-1].startswith(_PS_UTF8_PREAMBLE)
+
+
+def test_decode_log_bytes_handles_utf8_and_cp949_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert _decode_log_bytes("Time Zone: 대한민국 표준시".encode()) == "Time Zone: 대한민국 표준시"
+    monkeypatch.setattr("forticlient_ipsec_cli.system.locale.getencoding", lambda: "cp949")
+    assert _decode_log_bytes("Time Zone: 대한민국 표준시".encode("cp949")) == (
+        "Time Zone: 대한민국 표준시"
+    )
+
+
+def test_cmd_up_fails_when_key_life_negative_or_adapter_disconnected(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class _HalfOpenClient(_FakeOnboardingClient):
+        def get_status(self, tunnel_name: str) -> TunnelStatus:
+            return TunnelStatus(
+                tunnel_name=tunnel_name,
+                connected=True,
+                idle=True,
+                active_tunnel=tunnel_name,
+                remaining_secs=-1,
+                remaining_kbytes=-1,
+            )
+
+    client = _HalfOpenClient(initial_tunnels=["vpn_ipsec"])
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.read_registry_tunnel_profile", lambda _n: None
+    )
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.get_vpn_adapter_status",
+        lambda: {
+            "Name": "이더넷 3",
+            "Status": "Disconnected",
+            "IPv4": [{"IPAddress": "169.254.239.172", "PrefixLength": 16}],
+        },
+    )
+
+    cfg = VpnConfig(connection_name="vpn_ipsec")
+    rc = cmd_up(
+        cfg,
+        no_prompt=True,
+        client=client,  # type: ignore[arg-type]
+        sleep_fn=lambda _s: None,
+        adapter_settle_polls=2,
+    )
+    out = capsys.readouterr().out
+
+    assert rc == 1
+    assert "VPN connected:" not in out
+    assert "did not finish establishing" in out
+    assert "이더넷 3 (Disconnected)" in out
+
+
+def test_cmd_up_waits_for_adapter_to_come_up_with_vpn_ip(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class _ValidSaClient(_FakeOnboardingClient):
+        def get_status(self, tunnel_name: str) -> TunnelStatus:
+            return TunnelStatus(
+                tunnel_name=tunnel_name,
+                connected=True,
+                idle=False,
+                active_tunnel=tunnel_name,
+                remaining_secs=43199,
+                remaining_kbytes=-1,
+            )
+
+    client = _ValidSaClient(initial_tunnels=["vpn_ipsec"])
+    adapter_states = [
+        {
+            "Name": "이더넷 3",
+            "Status": "Disconnected",
+            "IPv4": [{"IPAddress": "169.254.239.172", "PrefixLength": 16}],
+        },
+        {
+            "Name": "이더넷 3",
+            "Status": "Up",
+            "IPv4": [{"IPAddress": "10.212.134.10", "PrefixLength": 32}],
+        },
+    ]
+    calls = 0
+
+    def fake_adapter() -> dict[str, Any]:
+        nonlocal calls
+        state = adapter_states[min(calls, len(adapter_states) - 1)]
+        calls += 1
+        return state
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.read_registry_tunnel_profile", lambda _n: None
+    )
+    monkeypatch.setattr("forticlient_ipsec_cli.system.get_vpn_adapter_status", fake_adapter)
+
+    cfg = VpnConfig(connection_name="vpn_ipsec")
+    rc = cmd_up(
+        cfg,
+        no_prompt=True,
+        client=client,  # type: ignore[arg-type]
+        sleep_fn=sleeps.append,
+        adapter_settle_polls=5,
+        adapter_poll_interval=0.25,
+    )
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert "VPN connected:" in out
+    assert "10.212.134.10/32" in out
+    assert sleeps == [0.25]
+
+
+def test_cmd_up_fails_if_adapter_stays_disconnected_after_settle_polls(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class _ValidSaClient(_FakeOnboardingClient):
+        def get_status(self, tunnel_name: str) -> TunnelStatus:
+            return TunnelStatus(
+                tunnel_name=tunnel_name,
+                connected=True,
+                idle=False,
+                active_tunnel=tunnel_name,
+                remaining_secs=43199,
+                remaining_kbytes=-1,
+            )
+
+    client = _ValidSaClient(initial_tunnels=["vpn_ipsec"])
+    sleeps: list[float] = []
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.read_registry_tunnel_profile", lambda _n: None
+    )
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.get_vpn_adapter_status",
+        lambda: {
+            "Name": "이더넷 3",
+            "Status": "Disconnected",
+            "IPv4": [{"IPAddress": "169.254.239.172", "PrefixLength": 16}],
+        },
+    )
+
+    cfg = VpnConfig(connection_name="vpn_ipsec")
+    rc = cmd_up(
+        cfg,
+        no_prompt=True,
+        client=client,  # type: ignore[arg-type]
+        sleep_fn=sleeps.append,
+        adapter_settle_polls=2,
+        adapter_poll_interval=0.1,
+    )
+    out = capsys.readouterr().out
+
+    assert rc == 1
+    assert "VPN connected:" not in out
+    assert "did not finish establishing" in out
+    assert sleeps == [0.1, 0.1]

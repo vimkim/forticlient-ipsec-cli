@@ -26,6 +26,14 @@ class TunnelStatus:
     remaining_kbytes: int | None = None
 
 
+def _has_valid_key_life(key_life: tuple[int, int] | None) -> bool:
+    """Return True if key life indicates an established SA (or is unavailable)."""
+    if key_life is None:
+        return True
+    remaining_secs, remaining_kbytes = key_life
+    return remaining_secs >= 0 or remaining_kbytes > 0
+
+
 def normalize_tunnel_list(raw: object) -> list[str]:
     """Normalize VARIANT tunnel list returned by `IVPN.GetTunnelList()`."""
     if raw is None:
@@ -124,12 +132,14 @@ class _VpnEventSink:
         self._emit(f"OnConnect({tunnel})")
         if self._matches_target(tunnel):
             self.connected = True
+            self.disconnected = False
 
     def OnDisconnect(self, *args: Any) -> None:
         tunnel = self._extract_tunnel(args)
         self._emit(f"OnDisconnect({tunnel})")
         if self._matches_target(tunnel):
             self.disconnected = True
+            self.connected = False
 
     def OnIdle(self, *args: Any) -> None:
         tunnel = self._extract_tunnel(args)
@@ -216,6 +226,12 @@ class FortiVpnComClient:
             return int(res[0]), int(res[1])
         return None
 
+    def is_tunnel_established(self, tunnel_name: str) -> bool:
+        """Return True if the tunnel reports connected with a valid Phase-2 key life."""
+        if not self.is_connected(tunnel_name):
+            return False
+        return _has_valid_key_life(self.get_remaining_key_life(tunnel_name))
+
     def get_status(self, tunnel_name: str) -> TunnelStatus:
         """Collect a read-only status snapshot for `tunnel_name`."""
         connected = self.is_connected(tunnel_name)
@@ -273,9 +289,12 @@ class FortiVpnComClient:
                     raise FortiComError(f"Authentication callback failed: {sink.error}")
                 if sink.disconnected and not sink.connected:
                     return False
-                if sink.connected or self.is_connected(tunnel_name):
+                if sink.connected and not sink.disconnected:
+                    if _has_valid_key_life(self.get_remaining_key_life(tunnel_name)):
+                        return True
+                elif self.is_tunnel_established(tunnel_name) and not sink.disconnected:
                     return True
-            return bool(self.is_connected(tunnel_name)) and not sink.disconnected
+            return self.is_tunnel_established(tunnel_name) and not sink.disconnected
         finally:
             self._detach_advise(advise)
 

@@ -11,10 +11,17 @@ from forticlient_ipsec_cli.forticom import FortiVpnComClient, normalize_tunnel_l
 class FakeComVpn:
     """In-memory fake of FortiClient's IVPN COM interface."""
 
-    def __init__(self, tunnels: Any = ("vpn_ipsec",), *, connected: bool = False) -> None:
+    def __init__(
+        self,
+        tunnels: Any = ("vpn_ipsec",),
+        *,
+        connected: bool = False,
+        key_life: tuple[int, int] | None = None,
+    ) -> None:
         self._tunnels = tunnels
         self.connected = connected
         self.idle = False
+        self.key_life = key_life
         self.active = "vpn_ipsec" if connected else ""
         self.xauth_calls: list[tuple[str, str, str, bool]] = []
         self.connect_calls: list[str] = []
@@ -35,6 +42,8 @@ class FakeComVpn:
         return self.idle and tunnel_name == "vpn_ipsec"
 
     def GetRemainingKeyLife(self, tunnel_name: str) -> tuple[int, int]:
+        if self.key_life is not None:
+            return self.key_life
         return (41000, 128) if self.connected else (0, 0)
 
     def Connect(self, tunnel_name: str) -> None:
@@ -273,4 +282,83 @@ def test_disconnect_waits_for_active_tunnel_clear_when_not_connected() -> None:
     client = FortiVpnComClient(com_obj=com, event_binder=bind, event_pumper=pump, clock=clock)
     assert client.disconnect("vpn_ipsec", timeout=5) is True
     assert step == 2
+    assert advise.disconnected is True
+
+
+def test_connect_ignores_transient_is_connected_with_negative_key_life_until_disconnect() -> None:
+    com = FakeComVpn(connected=False)
+    advise = FakeAdvise()
+    clock = FakeClock(step=0.2)
+    step = 0
+
+    def bind(obj: Any, sink: Any) -> FakeAdvise:
+        obj.sink = sink
+        return advise
+
+    def pump(_interval: float) -> None:
+        nonlocal step
+        step += 1
+        clock.advance()
+        if step == 1:
+            com.connected = True
+            com.idle = True
+            com.key_life = (-1, -1)
+        elif step == 2:
+            com.sink.OnDisconnect("vpn_ipsec")
+
+    client = FortiVpnComClient(com_obj=com, event_binder=bind, event_pumper=pump, clock=clock)
+    ok = client.connect("vpn_ipsec", timeout=10)
+
+    assert ok is False
+    assert step == 2
+    assert advise.disconnected is True
+
+
+def test_connect_waits_for_valid_key_life_before_succeeding() -> None:
+    com = FakeComVpn(connected=False)
+    advise = FakeAdvise()
+    clock = FakeClock(step=0.2)
+    step = 0
+
+    def bind(obj: Any, sink: Any) -> FakeAdvise:
+        obj.sink = sink
+        return advise
+
+    def pump(_interval: float) -> None:
+        nonlocal step
+        step += 1
+        clock.advance()
+        if step == 1:
+            com.connected = True
+            com.idle = True
+            com.key_life = (-1, -1)
+        elif step == 2:
+            com.key_life = (43199, -1)
+
+    client = FortiVpnComClient(com_obj=com, event_binder=bind, event_pumper=pump, clock=clock)
+    ok = client.connect("vpn_ipsec", timeout=10)
+
+    assert ok is True
+    assert step == 2
+    assert advise.disconnected is True
+
+
+def test_connect_times_out_when_key_life_stays_negative() -> None:
+    com = FakeComVpn(connected=True, key_life=(-1, -1))
+    advise = FakeAdvise()
+    clock = FakeClock(step=1.0)
+
+    def bind(obj: Any, sink: Any) -> FakeAdvise:
+        obj.sink = sink
+        return advise
+
+    client = FortiVpnComClient(
+        com_obj=com,
+        event_binder=bind,
+        event_pumper=lambda _: clock.advance(),
+        clock=clock,
+    )
+    ok = client.connect("vpn_ipsec", timeout=2)
+
+    assert ok is False
     assert advise.disconnected is True

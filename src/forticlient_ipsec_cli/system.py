@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import locale
 import os
 import platform
 import shutil
@@ -39,20 +40,30 @@ _HEADLESS_PROCS = {"fccomint", "ipsec", "fortivpn"}
 _GUI_PROCS = {"forticlient", "forticlientconsole", "fortigui", "fortitray"}
 
 
+_PS_UTF8_PREAMBLE = (
+    "try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } "
+    "catch {}; $OutputEncoding = [System.Text.UTF8Encoding]::new($false)"
+)
+
+
 def _powershell_exe() -> str:
     return shutil.which("pwsh") or shutil.which("powershell") or "powershell.exe"
 
 
-def _run_powershell_json(script: str) -> Any:
+def _run_powershell(script: str) -> subprocess.CompletedProcess[str]:
     exe = _powershell_exe()
-    res = subprocess.run(
-        [exe, "-NoLogo", "-NoProfile", "-Command", script],
+    return subprocess.run(
+        [exe, "-NoLogo", "-NoProfile", "-Command", f"{_PS_UTF8_PREAMBLE}\n{script}"],
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
         check=False,
     )
+
+
+def _run_powershell_json(script: str) -> Any:
+    res = _run_powershell(script)
     if res.returncode != 0:
         return None
     raw = res.stdout.strip()
@@ -133,14 +144,7 @@ def get_forticlient_version(forticlient_dir: Path) -> str | None:
         if candidate.is_file():
             escaped = str(candidate).replace("'", "''")
             script = f"(Get-Item -LiteralPath '{escaped}').VersionInfo.ProductVersion"
-            res = subprocess.run(
-                [_powershell_exe(), "-NoLogo", "-NoProfile", "-Command", script],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
+            res = _run_powershell(script)
             version = res.stdout.strip()
             if res.returncode == 0 and version:
                 return version
@@ -598,6 +602,44 @@ def _print_status_summary(status: TunnelStatus, adapter: dict[str, Any] | None) 
                 )
 
 
+def _is_status_established(status: TunnelStatus) -> bool:
+    """Return True if tunnel status reports connected with a valid Phase-2 key life."""
+    if not status.connected:
+        return False
+    if (
+        status.remaining_secs is not None
+        and status.remaining_secs < 0
+        and (status.remaining_kbytes is None or status.remaining_kbytes <= 0)
+    ):
+        return False
+    return True
+
+
+def _is_adapter_connected(adapter: dict[str, Any] | None) -> bool:
+    """Return True if the Fortinet virtual adapter is Up with a non-APIPA IPv4 (or absent)."""
+    if adapter is None:
+        return True
+    if str(adapter.get("Status", "")).casefold() != "up":
+        return False
+    ipv4_entries = adapter.get("IPv4") or []
+    if not ipv4_entries:
+        return True
+    return any(
+        not str(item.get("IPAddress", "")).startswith("169.254.")
+        for item in ipv4_entries
+        if isinstance(item, dict) and item.get("IPAddress")
+    )
+
+
+def _decode_log_bytes(raw: bytes) -> str:
+    """Decode FortiClient trace log bytes as UTF-8, falling back to OS encoding (e.g. CP949)."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        fallback = locale.getencoding() or "cp949"
+        return raw.decode(fallback, errors="replace")
+
+
 def cmd_up(
     cfg: VpnConfig,
     *,
@@ -610,6 +652,9 @@ def cmd_up(
     client: FortiVpnComClient | None = None,
     input_fn: Callable[[str], str] = input,
     getpass_fn: Callable[[str], str] = getpass.getpass,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    adapter_settle_polls: int = 10,
+    adapter_poll_interval: float = 0.5,
 ) -> int:
     """Connect to the configured FortiClient IPsec tunnel via COM without GUI."""
     effective_cfg = replace(
@@ -651,9 +696,12 @@ def cmd_up(
             return 1
 
     if vpn_client.is_connected(target):
-        print(f"Tunnel `{target}` is already connected.")
-        _print_status_summary(vpn_client.get_status(target), get_vpn_adapter_status())
-        return 0
+        existing_status = vpn_client.get_status(target)
+        existing_adapter = get_vpn_adapter_status()
+        if _is_status_established(existing_status) and _is_adapter_connected(existing_adapter):
+            print(f"Tunnel `{target}` is already connected.")
+            _print_status_summary(existing_status, existing_adapter)
+            return 0
 
     reg_profile = read_registry_tunnel_profile(target)
     if (
@@ -732,16 +780,25 @@ def cmd_up(
         return 1
 
     status = vpn_client.get_status(target)
-    if not status.connected:
+    adapter = get_vpn_adapter_status()
+    for _ in range(max(adapter_settle_polls, 0)):
+        if not _is_status_established(status) or _is_adapter_connected(adapter):
+            break
+        sleep_fn(adapter_poll_interval)
+        status = vpn_client.get_status(target)
+        adapter = get_vpn_adapter_status()
+
+    if not _is_status_established(status) or not _is_adapter_connected(adapter):
         print(
-            f"VPN tunnel `{target}` did not stay connected. "
-            "If FortiClient profile was imported earlier, run `just setup-import` and try again."
+            f"VPN tunnel `{target}` did not finish establishing "
+            "(no active Phase-2 SA or virtual adapter stayed disconnected / APIPA). "
+            "Check `just logs`, FortiClient alerts, or re-run `just setup-import`."
         )
-        _print_status_summary(status, get_vpn_adapter_status())
+        _print_status_summary(status, adapter)
         return 1
 
     print("VPN connected:")
-    _print_status_summary(status, get_vpn_adapter_status())
+    _print_status_summary(status, adapter)
     return 0
 
 
@@ -821,7 +878,7 @@ def cmd_logs(
 
     target_file = files[0]
     print(f"=== {target_file} ===")
-    content = target_file.read_text(encoding="utf-8", errors="replace").splitlines()
+    content = _decode_log_bytes(target_file.read_bytes()).splitlines()
     for line in content[-max(lines, 1) :]:
         print(line)
 
@@ -829,12 +886,12 @@ def cmd_logs(
         return 0
 
     try:
-        with target_file.open("r", encoding="utf-8", errors="replace") as handle:
+        with target_file.open("rb") as handle:
             handle.seek(0, os.SEEK_END)
             while True:
                 chunk = handle.readline()
                 if chunk:
-                    print(chunk, end="", flush=True)
+                    print(_decode_log_bytes(chunk), end="", flush=True)
                 else:
                     time.sleep(0.4)
     except KeyboardInterrupt:
