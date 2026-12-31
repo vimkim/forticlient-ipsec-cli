@@ -30,12 +30,12 @@ Windows에 **FortiClient VPN**(`FA_Scheduler` 서비스 및 COM 등록용), `uv`
 winget install astral-sh.uv Casey.Just
 git clone https://github.com/vimkim/forticlient-ipsec-cli.git
 cd forticlient-ipsec-cli
-just init
+just tui
 just sync
 just up
 ```
 
-`just init`은 대화형 마법사로 `VPN_CONNECTION_NAME`, `VPN_GATEWAY`, `PRESHARED_KEY`, 계정 정보를 입력받아 `.env`를 작성합니다(`.env.example`을 복사해 직접 편집해도 됩니다). **FortiClient 7.4 IKEv2 EAP** 환경에서 GUI 없이 연결하려면 `VPN_USERNAME`, `VPN_PASSWORD`를 함께 넣어 프로파일 임포트 시 암호화된 자격증명(`SavePass=1`)이 저장되게 하거나, FortiClient GUI에서 **Save Password**를 체크해 1회 연결하세요. `just --choose`로 레시피 목록을 대화형으로 고를 수 있습니다.
+`just tui`는 풀스크린 Textual 설정 폼을 열어 `.env` 항목을 한 화면에서 편집할 수 있습니다(로컬/전역 대상 전환, 온보딩 방식 선택, `Ctrl+R` 비밀값 표시/숨김, 검증, 저장 및 FortiClient 임포트). 기존 순차 마법사 `just init`(`fcvpn init`), 비대화형 CLI 플래그(`fcvpn init --gateway ... --psk ...`), 또는 `.env.example` 복사로도 설정할 수 있습니다. **FortiClient 7.4 IKEv2 EAP** 환경에서 GUI 없이 연결하려면 `VPN_USERNAME`, `VPN_PASSWORD`를 함께 넣어 프로파일 임포트 시 암호화된 자격증명(`SavePass=1`)이 저장되게 하거나, FortiClient GUI에서 **Save Password**를 체크해 1회 연결하세요. `just --choose`로 레시피 목록을 대화형으로 고를 수 있습니다.
 
 어느 디렉토리에서나 `fcvpn`을 실행하려면 전역 도구로 설치하세요.
 
@@ -53,7 +53,8 @@ Copy-Item .env "$env:APPDATA\forticlient-ipsec-cli\.env"
 
 | 명령 (`just`) | 전역 CLI | 설명 |
 | --- | --- | --- |
-| `just init` | `fcvpn init` | 대화형 마법사로 `.env` 생성/수정 (`--global`, `--local`, `--advanced`, `--import-profile`) |
+| `just tui` / `just tui-global` | `fcvpn tui` / `fcvpn tui --global` | 풀스크린 Textual TUI 폼으로 로컬 또는 전역 `.env` 생성/수정 |
+| `just init` / `just init-global` | `fcvpn init` / `fcvpn init --global` | 마법사, `--tui`, 또는 CLI 플래그(`--gateway`, `--psk`, `--non-interactive`, `--import-profile`)로 `.env` 생성/수정 |
 | `just up` | `fcvpn up` | GUI 없이 IPsec VPN 연결 (프로파일이 없으면 자동 임포트) |
 | `just up-otp` | `fcvpn up --otp` | 비밀번호 뒤에 붙일 OTP 코드를 입력받아 연결 |
 | `just up-saved` | `fcvpn up --no-prompt` | 대화형 입력 없이 `.env` 또는 저장된 자격증명으로 연결 |

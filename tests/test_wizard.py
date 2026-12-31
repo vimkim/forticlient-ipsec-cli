@@ -15,9 +15,11 @@ from forticlient_ipsec_cli.config import (
     resolve_init_env_path,
 )
 from forticlient_ipsec_cli.wizard import (
+    apply_cli_config,
     format_dotenv_value,
     render_env_file,
     run_init_wizard,
+    validate_env_values,
 )
 
 
@@ -403,3 +405,225 @@ def test_wizard_import_profile_invokes_runner(tmp_path: Path) -> None:
     )
     assert rc == 7
     assert called_with == [target]
+
+
+def test_validate_env_values_modes_and_constraints(tmp_path: Path) -> None:
+    missing_profile = str(tmp_path / "missing.xml")
+
+    errors_m1, warnings_m1 = validate_env_values(
+        {
+            "VPN_CONNECTION_NAME": "bad name",
+            "VPN_GATEWAY": "bad gw",
+            "PRESHARED_KEY": "",
+            "VPN_IKE_PROPOSALS": "aes 256",
+            "VPN_DH_GROUP": "0",
+            "VPN_TIMEOUT": "abc",
+            "VPN_DPD": "maybe",
+            "VPN_PASSWORD": "line1\nline2-secret",
+        },
+        "1",
+    )
+    joined_m1 = "\n".join(errors_m1)
+    assert not warnings_m1
+    assert "VPN_CONNECTION_NAME cannot contain whitespace" in joined_m1
+    assert "VPN_GATEWAY cannot contain whitespace" in joined_m1
+    assert "PRESHARED_KEY is required" in joined_m1
+    assert "VPN_IKE_PROPOSALS cannot contain whitespace" in joined_m1
+    assert "VPN_DH_GROUP must be greater than 0" in joined_m1
+    assert "VPN_TIMEOUT must be a positive integer" in joined_m1
+    assert "VPN_DPD must be a boolean" in joined_m1
+    assert "VPN_PASSWORD cannot contain newline" in joined_m1
+    assert "line2-secret" not in joined_m1
+
+    errors_m2, warnings_m2 = validate_env_values(
+        {"VPN_CONNECTION_NAME": "corp", "VPN_PROFILE_FILE": missing_profile},
+        "2",
+    )
+    assert not errors_m2
+    assert any("Profile file not found yet" in w for w in warnings_m2)
+
+    errors_m2_empty, _ = validate_env_values({"VPN_CONNECTION_NAME": "corp"}, "2")
+    assert any("VPN_PROFILE_FILE is required" in e for e in errors_m2_empty)
+
+    errors_m3, _ = validate_env_values({"VPN_CONNECTION_NAME": "corp"}, "3")
+    assert any("VPN_GATEWAY is required" in e for e in errors_m3)
+    assert any("FORTICLIENT_PSK_ENC is required" in e for e in errors_m3)
+
+
+def test_apply_cli_config_mode1_round_trips_and_redacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_vpn_env(monkeypatch)
+    target = tmp_path / "cli.env"
+    output: list[str] = []
+    psk = "psk-${KEEP}-#1"
+    pw = "pw-'\"${RAW}"
+
+    rc = apply_cli_config(
+        target,
+        updates={
+            "VPN_CONNECTION_NAME": "office_vpn",
+            "VPN_GATEWAY": "vpn.office.example",
+            "PRESHARED_KEY": psk,
+            "VPN_USERNAME": "alice",
+            "VPN_PASSWORD": pw,
+            "VPN_PROMPT_OTP": True,
+            "VPN_TIMEOUT": 45,
+        },
+        print_fn=output.append,
+    )
+
+    assert rc == 0
+    joined = "\n".join(output)
+    assert psk not in joined
+    assert pw not in joined
+    assert "<REDACTED>" in joined
+
+    cfg = load_config(target)
+    assert cfg.connection_name == "office_vpn"
+    assert cfg.gateway == "vpn.office.example"
+    assert cfg.preshared_key == psk
+    assert cfg.username == "alice"
+    assert cfg.password == pw
+    assert cfg.prompt_otp is True
+    assert cfg.timeout == 45
+
+
+def test_apply_cli_config_partial_update_preserves_secrets_and_extra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_vpn_env(monkeypatch)
+    target = tmp_path / ".env"
+    target.write_text(
+        "\n".join(
+            [
+                "VPN_CONNECTION_NAME=corp",
+                "VPN_GATEWAY=gw.example",
+                "PRESHARED_KEY=keep-psk",
+                "VPN_USERNAME=old-user",
+                "VPN_PASSWORD=keep-pw",
+                "CUSTOM_VAR=keep-custom",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    rc = apply_cli_config(
+        target,
+        updates={"VPN_USERNAME": "new-user", "VPN_TIMEOUT": 60},
+        print_fn=lambda _m: None,
+    )
+    assert rc == 0
+    raw = dotenv_values(target, interpolate=False)
+    assert raw["PRESHARED_KEY"] == "keep-psk"
+    assert raw["VPN_PASSWORD"] == "keep-pw"
+    assert raw["VPN_USERNAME"] == "new-user"
+    assert raw["VPN_TIMEOUT"] == "60"
+    assert raw["CUSTOM_VAR"] == "keep-custom"
+
+
+def test_apply_cli_config_mode_switches_clear_stale_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_vpn_env(monkeypatch)
+    target = tmp_path / ".env"
+    profile_path = tmp_path / "corp.xml"
+    profile_path.write_text("<xml/>", encoding="utf-8")
+
+    assert (
+        apply_cli_config(
+            target,
+            updates={
+                "VPN_CONNECTION_NAME": "corp",
+                "VPN_GATEWAY": "gw.example",
+                "PRESHARED_KEY": "secret-psk",
+            },
+            print_fn=lambda _m: None,
+        )
+        == 0
+    )
+
+    # Mode 1 -> Mode 2
+    assert (
+        apply_cli_config(
+            target,
+            updates={"VPN_PROFILE_FILE": f'"{profile_path}"'},
+            print_fn=lambda _m: None,
+        )
+        == 0
+    )
+    raw_m2 = dotenv_values(target, interpolate=False)
+    assert raw_m2["VPN_PROFILE_FILE"] == str(profile_path)
+    assert raw_m2["VPN_GATEWAY"] == ""
+    assert raw_m2["PRESHARED_KEY"] == ""
+
+    # Mode 2 -> Mode 3
+    assert (
+        apply_cli_config(
+            target,
+            updates={"VPN_GATEWAY": "gw2.example", "FORTICLIENT_PSK_ENC": "Enc abc123"},
+            print_fn=lambda _m: None,
+        )
+        == 0
+    )
+    raw_m3 = dotenv_values(target, interpolate=False)
+    assert raw_m3["VPN_GATEWAY"] == "gw2.example"
+    assert raw_m3["FORTICLIENT_PSK_ENC"] == "Enc abc123"
+    assert "VPN_PROFILE_FILE" not in raw_m3
+    assert raw_m3["PRESHARED_KEY"] == ""
+
+
+def test_apply_cli_config_conflicts_clear_validation_and_import(tmp_path: Path) -> None:
+    target = tmp_path / ".env"
+
+    with pytest.raises(ConfigError, match="mutually exclusive"):
+        apply_cli_config(
+            target,
+            updates={"PRESHARED_KEY": "psk", "FORTICLIENT_PSK_ENC": "Enc 1"},
+            print_fn=lambda _m: None,
+        )
+
+    with pytest.raises(ConfigError, match="VPN_PROFILE_FILE"):
+        apply_cli_config(
+            target,
+            updates={"VPN_PROFILE_FILE": "a.xml", "VPN_GATEWAY": "gw.example"},
+            print_fn=lambda _m: None,
+        )
+
+    with pytest.raises(ConfigError, match="Unknown configuration key"):
+        apply_cli_config(target, updates={}, clear_keys=["NO_SUCH_KEY"], print_fn=lambda _m: None)
+
+    # Validation failure leaves file untouched
+    original = "VPN_CONNECTION_NAME=orig\n"
+    target.write_text(original, encoding="utf-8")
+    errors_out: list[str] = []
+    rc_fail = apply_cli_config(
+        target,
+        updates={"VPN_GATEWAY": "gw.example"},
+        print_fn=errors_out.append,
+    )
+    assert rc_fail == 1
+    assert any("PRESHARED_KEY is required" in line for line in errors_out)
+    assert target.read_text(encoding="utf-8") == original
+
+    # Valid save + clear optional keys + import_runner
+    target.write_text(
+        "VPN_CONNECTION_NAME=c\nVPN_GATEWAY=gw\nPRESHARED_KEY=p\n"
+        "VPN_USERNAME=alice\nVPN_PASSWORD=pw\n",
+        encoding="utf-8",
+    )
+    imported: list[Path] = []
+    rc_ok = apply_cli_config(
+        target,
+        updates={},
+        clear_keys=["VPN_PASSWORD", "username"],
+        import_profile=True,
+        print_fn=lambda _m: None,
+        import_runner=lambda p: imported.append(p) or 5,
+    )
+    assert rc_ok == 5
+    assert imported == [target]
+    raw = dotenv_values(target, interpolate=False)
+    assert raw["VPN_USERNAME"] == ""
+    assert raw["VPN_PASSWORD"] == ""

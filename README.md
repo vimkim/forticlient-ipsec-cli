@@ -30,12 +30,12 @@ Requires Windows with **FortiClient VPN** installed (for `FA_Scheduler` and COM 
 winget install astral-sh.uv Casey.Just
 git clone https://github.com/vimkim/forticlient-ipsec-cli.git
 cd forticlient-ipsec-cli
-just init
+just tui
 just sync
 just up
 ```
 
-`just init` runs an interactive wizard that writes `.env` with `VPN_CONNECTION_NAME`, `VPN_GATEWAY`, `PRESHARED_KEY`, and credentials (or copy `.env.example` to `.env`). For **FortiClient 7.4 IKEv2 EAP** headless connects, set `VPN_USERNAME` and `VPN_PASSWORD` so `FCConfig.exe` stores encrypted credentials (`SavePass=1`) on import, or connect once in the FortiClient GUI with **Save Password** checked. Run `just --choose` to browse all recipes interactively.
+`just tui` opens a fullscreen Textual configuration form to edit all `.env` fields at once (toggle local vs. global target, switch onboarding mode, show/hide secrets with `Ctrl+R`, validate, save, and optionally import into FortiClient). You can also use the sequential `just init` wizard (`fcvpn init`), pass non-interactive CLI flags (`fcvpn init --gateway ... --psk ...`), or copy `.env.example` to `.env`. For **FortiClient 7.4 IKEv2 EAP** headless connects, set `VPN_USERNAME` and `VPN_PASSWORD` so `FCConfig.exe` stores encrypted credentials (`SavePass=1`) on import, or connect once in the FortiClient GUI with **Save Password** checked. Run `just --choose` to browse all recipes interactively.
 
 To install `fcvpn` globally from any directory:
 
@@ -53,7 +53,8 @@ All commands work through the global CLI (`fcvpn` or `forticlient-ipsec`) and th
 
 | Command (`just`) | Global CLI | Description |
 | --- | --- | --- |
-| `just init` | `fcvpn init` | Create or update `.env` interactively (`--global`, `--local`, `--advanced`, `--import-profile`) |
+| `just tui` / `just tui-global` | `fcvpn tui` / `fcvpn tui --global` | Open fullscreen Textual TUI form to edit local or global `.env` |
+| `just init` / `just init-global` | `fcvpn init` / `fcvpn init --global` | Create or update `.env` via wizard, `--tui`, or flags (`--gateway`, `--psk`, `--non-interactive`, `--import-profile`) |
 | `just up` | `fcvpn up` | Connect to the IPsec tunnel without the GUI (auto-imports profile if missing) |
 | `just up-otp` | `fcvpn up --otp` | Prompt for an OTP suffix appended to the password before connecting |
 | `just up-saved` | `fcvpn up --no-prompt` | Connect non-interactively using `.env` or saved FortiClient credentials |

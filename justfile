@@ -23,9 +23,21 @@ install-editable:
 uninstall:
     uv tool uninstall forticlient-ipsec-cli
 
-# Interactively create or update .env configuration
+# Open fullscreen TUI form to create or update .env configuration
+tui *args:
+    uv run forticlient-ipsec tui {{args}}
+
+# Open fullscreen TUI form for user-level global .env (%APPDATA%)
+tui-global *args:
+    uv run forticlient-ipsec tui --global {{args}}
+
+# Interactively create or update .env configuration (or pass flags like --gateway)
 init *args:
     uv run forticlient-ipsec init {{args}}
+
+# Interactively create or update user-level global .env (%APPDATA%)
+init-global *args:
+    uv run forticlient-ipsec init --global {{args}}
 
 # Check FortiClient profile/service readiness (auto-imports from .env if missing)
 setup *args:

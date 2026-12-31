@@ -52,6 +52,40 @@ def test_parser_subcommands_and_flags() -> None:
     assert args_init_local.use_local is True
     assert args_init_local.use_global is False
 
+    args_tui = parser.parse_args(["tui", "--global", "--import-profile"])
+    assert args_tui.command == "tui"
+    assert args_tui.use_global is True
+    assert args_tui.use_local is False
+    assert args_tui.import_profile is True
+
+    args_tui_local = parser.parse_args(["tui", "--local"])
+    assert args_tui_local.use_local is True
+    assert args_tui_local.use_global is False
+
+    args_init_cli = parser.parse_args(
+        [
+            "init",
+            "--non-interactive",
+            "--gateway",
+            "vpn.example.com",
+            "--psk",
+            "my-psk",
+            "--no-dpd",
+            "--prompt-otp",
+            "--clear",
+            "password",
+        ]
+    )
+    assert args_init_cli.non_interactive is True
+    assert args_init_cli.gateway == "vpn.example.com"
+    assert args_init_cli.psk == "my-psk"
+    assert args_init_cli.dpd is False
+    assert args_init_cli.prompt_otp is True
+    assert args_init_cli.clear == ["password"]
+
+    args_init_tui = parser.parse_args(["init", "--tui"])
+    assert args_init_tui.tui is True
+
 
 def test_main_show_config_xml_redacts_secrets(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -170,3 +204,70 @@ def test_main_init_dispatch_writes_env_file(
     assert "psk-${KEEP}" not in out
     assert "pw-#1" not in out
     assert "<REDACTED>" in out
+
+
+def test_main_init_cli_flags_write_env_non_interactively(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target_env = tmp_path / "flags.env"
+    rc = main(
+        [
+            "--env-file",
+            str(target_env),
+            "init",
+            "--non-interactive",
+            "--connection-name",
+            "corp_vpn",
+            "--gateway",
+            "vpn.corp.example",
+            "--psk",
+            "flag-psk-${RAW}",
+            "--username",
+            "bob",
+            "--password",
+            "flag-pw-#1",
+            "--prompt-otp",
+            "--no-dpd",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert target_env.is_file()
+    assert "flag-psk-${RAW}" not in out
+    assert "flag-pw-#1" not in out
+    assert "<REDACTED>" in out
+    text = target_env.read_text(encoding="utf-8")
+    assert "VPN_CONNECTION_NAME=corp_vpn" in text
+    assert "VPN_DPD=false" in text
+    assert "VPN_PROMPT_OTP=true" in text
+
+
+def test_main_tui_dispatches_with_lock_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    target_env = tmp_path / "tui.env"
+    captured: dict[str, object] = {}
+
+    def _fake_run_tui(path: Path, **kwargs: object) -> int:
+        captured["path"] = path
+        captured.update(kwargs)
+        return 0
+
+    monkeypatch.setattr("forticlient_ipsec_cli.tui.run_config_tui", _fake_run_tui)
+
+    rc = main(["--env-file", str(target_env), "tui", "--import-profile"])
+    assert rc == 0
+    assert captured["path"] == target_env
+    assert captured["lock_target"] is True
+    assert captured["import_profile"] is True
+
+
+def test_main_init_tui_and_non_interactive_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rc = main(["init", "--tui", "--non-interactive"])
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "Cannot combine --tui and --non-interactive" in err

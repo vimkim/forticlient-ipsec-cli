@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import getpass
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from dotenv import dotenv_values
@@ -67,6 +67,68 @@ _KNOWN_KEYS = frozenset(
     }
 )
 
+ENV_DEFAULTS = _DEFAULTS
+OPTIONAL_ONBOARDING_KEYS = _OPTIONAL_ONBOARDING_KEYS
+ADVANCED_KEYS = _ADVANCED_KEYS
+
+_SECRET_KEYS = frozenset(
+    {
+        "PRESHARED_KEY",
+        "FORTICLIENT_PSK_ENC",
+        "VPN_PROFILE_PASSWORD",
+        "VPN_PASSWORD",
+    }
+)
+
+_BOOL_KEYS = ("VPN_DPD", "VPN_PROMPT_OTP", "VPN_SAVE_PASSWORD")
+_POSITIVE_INT_KEYS = (
+    "VPN_DH_GROUP",
+    "VPN_IKE_REKEY_TIME",
+    "VPN_ESP_REKEY_TIME",
+    "VPN_TIMEOUT",
+)
+_NO_WHITESPACE_KEYS = ("VPN_IKE_PROPOSALS", "VPN_ESP_PROPOSALS")
+
+_CLEAR_KEY_ALIASES: dict[str, str] = {
+    **{k.lower(): k for k in _KNOWN_KEYS if k not in _ALIAS_MAP},
+    **{k.lower(): v for k, v in _ALIAS_MAP.items()},
+    "connection-name": "VPN_CONNECTION_NAME",
+    "connection_name": "VPN_CONNECTION_NAME",
+    "tunnel": "VPN_CONNECTION_NAME",
+    "gateway": "VPN_GATEWAY",
+    "psk": "PRESHARED_KEY",
+    "preshared-key": "PRESHARED_KEY",
+    "preshared_key": "PRESHARED_KEY",
+    "psk-enc": "FORTICLIENT_PSK_ENC",
+    "psk_enc": "FORTICLIENT_PSK_ENC",
+    "profile-file": "VPN_PROFILE_FILE",
+    "profile_file": "VPN_PROFILE_FILE",
+    "profile-password": "VPN_PROFILE_PASSWORD",
+    "profile_password": "VPN_PROFILE_PASSWORD",
+    "username": "VPN_USERNAME",
+    "user": "VPN_USERNAME",
+    "password": "VPN_PASSWORD",
+    "pass": "VPN_PASSWORD",
+    "prompt-otp": "VPN_PROMPT_OTP",
+    "prompt_otp": "VPN_PROMPT_OTP",
+    "ike-proposals": "VPN_IKE_PROPOSALS",
+    "ike_proposals": "VPN_IKE_PROPOSALS",
+    "esp-proposals": "VPN_ESP_PROPOSALS",
+    "esp_proposals": "VPN_ESP_PROPOSALS",
+    "dh-group": "VPN_DH_GROUP",
+    "dh_group": "VPN_DH_GROUP",
+    "ike-rekey-time": "VPN_IKE_REKEY_TIME",
+    "ike_rekey_time": "VPN_IKE_REKEY_TIME",
+    "esp-rekey-time": "VPN_ESP_REKEY_TIME",
+    "esp_rekey_time": "VPN_ESP_REKEY_TIME",
+    "dpd": "VPN_DPD",
+    "timeout": "VPN_TIMEOUT",
+    "save-password": "VPN_SAVE_PASSWORD",
+    "save_password": "VPN_SAVE_PASSWORD",
+    "forticlient-dir": "FORTICLIENT_DIR",
+    "forticlient_dir": "FORTICLIENT_DIR",
+}
+
 
 def format_dotenv_value(value: str) -> str:
     """Format a value for `.env` so `dotenv_values(..., interpolate=False)` round-trips."""
@@ -102,7 +164,7 @@ def _strip_wrapping_quotes(raw: str) -> str:
     return text
 
 
-def _load_existing_env(target_path: Path) -> tuple[dict[str, str], dict[str, str]]:
+def load_existing_env(target_path: Path) -> tuple[dict[str, str], dict[str, str]]:
     """Load existing `.env`, normalizing known aliases and preserving custom keys."""
     if not target_path.is_file():
         return {}, {}
@@ -123,6 +185,10 @@ def _load_existing_env(target_path: Path) -> tuple[dict[str, str], dict[str, str
             extra[key] = value
 
     return known, extra
+
+
+def _load_existing_env(target_path: Path) -> tuple[dict[str, str], dict[str, str]]:
+    return load_existing_env(target_path)
 
 
 def render_env_file(
@@ -180,12 +246,123 @@ def render_env_file(
     return "\n".join(lines) + "\n"
 
 
-def _detect_default_mode(existing: Mapping[str, str]) -> str:
+def detect_onboarding_mode(existing: Mapping[str, str]) -> str:
+    """Detect onboarding mode ('1', '2', or '3') from existing `.env` values."""
     if existing.get("VPN_PROFILE_FILE"):
         return "2"
     if existing.get("FORTICLIENT_PSK_ENC") and not existing.get("PRESHARED_KEY"):
         return "3"
     return "1"
+
+
+def _detect_default_mode(existing: Mapping[str, str]) -> str:
+    return detect_onboarding_mode(existing)
+
+
+def normalize_mode_values(values: Mapping[str, str], mode: str) -> dict[str, str]:
+    """Return a copy of `values` with mutually exclusive onboarding keys cleared."""
+    result = dict(values)
+    if result.get("VPN_PROFILE_FILE"):
+        result["VPN_PROFILE_FILE"] = _strip_wrapping_quotes(result["VPN_PROFILE_FILE"])
+
+    if mode == "1":
+        result["VPN_PROFILE_FILE"] = ""
+        result["VPN_PROFILE_PASSWORD"] = ""
+        result["FORTICLIENT_PSK_ENC"] = ""
+    elif mode == "2":
+        result["VPN_GATEWAY"] = ""
+        result["PRESHARED_KEY"] = ""
+        result["FORTICLIENT_PSK_ENC"] = ""
+    elif mode == "3":
+        result["PRESHARED_KEY"] = ""
+        result["VPN_PROFILE_FILE"] = ""
+        result["VPN_PROFILE_PASSWORD"] = ""
+    else:
+        raise ConfigError(f"Unsupported onboarding mode: {mode!r}")
+
+    return result
+
+
+def validate_env_values(values: Mapping[str, str], mode: str) -> tuple[list[str], list[str]]:
+    """Validate normalized `.env` values and return `(errors, warnings)` without secret values."""
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    for key, val in values.items():
+        if "\r" in val or "\n" in val:
+            errors.append(f"{key} cannot contain newline characters.")
+
+    conn_name = values.get("VPN_CONNECTION_NAME", "").strip()
+    if not conn_name:
+        errors.append("VPN_CONNECTION_NAME is required.")
+    elif any(ch.isspace() for ch in conn_name):
+        errors.append("VPN_CONNECTION_NAME cannot contain whitespace.")
+
+    if mode == "1":
+        gateway = values.get("VPN_GATEWAY", "").strip()
+        if not gateway:
+            errors.append("VPN_GATEWAY is required.")
+        elif any(ch.isspace() for ch in gateway):
+            errors.append("VPN_GATEWAY cannot contain whitespace.")
+        if not values.get("PRESHARED_KEY", ""):
+            errors.append("PRESHARED_KEY is required.")
+    elif mode == "2":
+        profile_raw = _strip_wrapping_quotes(values.get("VPN_PROFILE_FILE", ""))
+        if not profile_raw:
+            errors.append("VPN_PROFILE_FILE is required.")
+        elif not Path(profile_raw).expanduser().is_file():
+            warnings.append(f"Profile file not found yet: {profile_raw}")
+    elif mode == "3":
+        gateway = values.get("VPN_GATEWAY", "").strip()
+        if not gateway:
+            errors.append("VPN_GATEWAY is required.")
+        elif any(ch.isspace() for ch in gateway):
+            errors.append("VPN_GATEWAY cannot contain whitespace.")
+        if not values.get("FORTICLIENT_PSK_ENC", ""):
+            errors.append("FORTICLIENT_PSK_ENC is required.")
+    else:
+        errors.append(f"Invalid onboarding mode: {mode!r}.")
+
+    for key in _NO_WHITESPACE_KEYS:
+        val = values.get(key, "")
+        if val and any(ch.isspace() for ch in val):
+            errors.append(f"{key} cannot contain whitespace.")
+
+    for key in _POSITIVE_INT_KEYS:
+        val = values.get(key, "").strip()
+        if not val:
+            continue
+        try:
+            num = int(val)
+        except ValueError:
+            errors.append(f"{key} must be a positive integer.")
+            continue
+        if num <= 0:
+            errors.append(f"{key} must be greater than 0.")
+
+    for key in _BOOL_KEYS:
+        val = values.get(key, "").strip().lower()
+        if val and val not in (_TRUE_VALUES | _FALSE_VALUES):
+            errors.append(f"{key} must be a boolean (true/false).")
+
+    if "FORTICLIENT_DIR" in values:
+        fc_dir = values["FORTICLIENT_DIR"]
+        if fc_dir != "" and fc_dir.strip() == "":
+            errors.append("FORTICLIENT_DIR cannot be empty.")
+
+    return errors, warnings
+
+
+def save_env_file(
+    target_path: Path,
+    values: Mapping[str, str],
+    *,
+    extra_values: Mapping[str, str] | None = None,
+) -> None:
+    """Render and write `.env` content to `target_path` using UTF-8 and LF newlines."""
+    rendered = render_env_file(values, extra_values=extra_values)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    target_path.write_text(rendered, encoding="utf-8", newline="\n")
 
 
 def _prompt_text(
@@ -312,12 +489,13 @@ def _redact(value: str, *, empty: str = "<unset>") -> str:
     return "<REDACTED>" if value else empty
 
 
-def _print_summary(
+def print_config_summary(
     values: Mapping[str, str],
     mode: str,
     *,
-    print_fn: Callable[[str], None],
+    print_fn: Callable[[str], None] = print,
 ) -> None:
+    """Print a redacted summary of VPN configuration values."""
     print_fn("")
     print_fn("--- Configuration Summary (secrets redacted) ---")
     print_fn(f"  VPN_CONNECTION_NAME:  {values.get('VPN_CONNECTION_NAME', '')}")
@@ -342,6 +520,117 @@ def _print_summary(
         val = values.get(key, "")
         if val and val != _DEFAULTS[key]:
             print_fn(f"  {key + ':':<21} {val}")
+
+
+def _print_summary(
+    values: Mapping[str, str],
+    mode: str,
+    *,
+    print_fn: Callable[[str], None],
+) -> None:
+    print_config_summary(values, mode, print_fn=print_fn)
+
+
+def _format_cli_update_value(key: str, raw: str | bool | int) -> str:
+    if isinstance(raw, bool):
+        return "true" if raw else "false"
+    if isinstance(raw, int):
+        return str(raw)
+    if key == "VPN_PROFILE_FILE":
+        return _strip_wrapping_quotes(raw)
+    if key in _SECRET_KEYS:
+        return raw
+    return raw.strip()
+
+
+def apply_cli_config(
+    target_path: Path,
+    *,
+    updates: Mapping[str, str | bool | int | None],
+    clear_keys: Iterable[str] = (),
+    import_profile: bool = False,
+    print_fn: Callable[[str], None] | None = None,
+    import_runner: Callable[[Path], int] | None = None,
+) -> int:
+    """Create or update `.env` non-interactively from CLI flags."""
+    emit = print_fn if print_fn is not None else print
+
+    resolved_clear: list[str] = []
+    for raw_key in clear_keys:
+        canonical = _CLEAR_KEY_ALIASES.get(raw_key.strip().lower())
+        if canonical is None:
+            raise ConfigError(f"Unknown configuration key to clear: {raw_key!r}")
+        resolved_clear.append(canonical)
+
+    non_empty_onboarding = [
+        key
+        for key in ("PRESHARED_KEY", "VPN_PROFILE_FILE", "FORTICLIENT_PSK_ENC")
+        if updates.get(key) is not None and str(updates[key]).strip() != ""
+    ]
+    if len(non_empty_onboarding) > 1:
+        joined = ", ".join(non_empty_onboarding)
+        raise ConfigError(f"Cannot combine mutually exclusive onboarding options: {joined}")
+    if (
+        updates.get("VPN_PROFILE_FILE") is not None
+        and str(updates["VPN_PROFILE_FILE"]).strip() != ""
+        and updates.get("VPN_GATEWAY") is not None
+        and str(updates["VPN_GATEWAY"]).strip() != ""
+    ):
+        raise ConfigError("Cannot combine VPN_PROFILE_FILE with VPN_GATEWAY.")
+
+    existing, extra_values = load_existing_env(target_path)
+    values: dict[str, str] = dict(existing)
+    if not values.get("VPN_CONNECTION_NAME"):
+        values["VPN_CONNECTION_NAME"] = _DEFAULTS["VPN_CONNECTION_NAME"]
+
+    explicit_empty_fc_dir = False
+    for key, raw_val in updates.items():
+        if raw_val is None:
+            continue
+        formatted = _format_cli_update_value(key, raw_val)
+        if key == "FORTICLIENT_DIR" and formatted == "":
+            explicit_empty_fc_dir = True
+        values[key] = formatted
+
+    for canonical in resolved_clear:
+        values[canonical] = ""
+
+    if updates.get("VPN_PROFILE_FILE") is not None and str(updates["VPN_PROFILE_FILE"]).strip():
+        mode = "2"
+    elif (
+        updates.get("FORTICLIENT_PSK_ENC") is not None
+        and str(updates["FORTICLIENT_PSK_ENC"]).strip()
+    ):
+        mode = "3"
+    elif updates.get("PRESHARED_KEY") is not None and str(updates["PRESHARED_KEY"]).strip():
+        mode = "1"
+    else:
+        mode = detect_onboarding_mode(values)
+
+    values = normalize_mode_values(values, mode)
+    errors, warnings = validate_env_values(values, mode)
+    if explicit_empty_fc_dir and "FORTICLIENT_DIR cannot be empty." not in errors:
+        errors.append("FORTICLIENT_DIR cannot be empty.")
+
+    for warning in warnings:
+        emit(f"  [WARN] {warning}")
+
+    if errors:
+        for err in errors:
+            emit(f"Error: {err}")
+        return 1
+
+    save_env_file(target_path, values, extra_values=extra_values)
+    emit(f"Saved configuration to {target_path}")
+    print_config_summary(values, mode, print_fn=emit)
+
+    if import_profile and import_runner is not None:
+        emit("")
+        emit("Importing profile into FortiClient...")
+        return import_runner(target_path)
+
+    emit("Next steps: run `fcvpn show-config` to verify, then `fcvpn up` to connect.")
+    return 0
 
 
 def run_init_wizard(
@@ -555,9 +844,7 @@ def run_init_wizard(
             emit("Aborted. No changes were written.")
             return 0
 
-        rendered = render_env_file(values, extra_values=extra_values)
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-        target_path.write_text(rendered, encoding="utf-8", newline="\n")
+        save_env_file(target_path, values, extra_values=extra_values)
         emit(f"Saved configuration to {target_path}")
 
         if import_profile and import_runner is not None:
