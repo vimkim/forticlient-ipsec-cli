@@ -618,7 +618,7 @@ def _is_status_established(status: TunnelStatus) -> bool:
         return False
     if (
         status.remaining_secs is not None
-        and status.remaining_secs < 0
+        and status.remaining_secs <= 0
         and (status.remaining_kbytes is None or status.remaining_kbytes <= 0)
     ):
         return False

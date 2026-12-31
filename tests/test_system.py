@@ -586,3 +586,38 @@ def test_cmd_doctor_warns_on_invisible_chars_in_env_without_leaking_secret(
     assert "PRESHARED_KEY" in out
     assert "U+200B" in out
     assert "supersecretpsk" not in out
+
+
+def test_cmd_up_fails_when_key_life_is_zero_zero(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class _ZeroKeyLifeClient(_FakeOnboardingClient):
+        def get_status(self, tunnel_name: str) -> TunnelStatus:
+            return TunnelStatus(
+                tunnel_name=tunnel_name,
+                connected=True,
+                idle=True,
+                active_tunnel=tunnel_name,
+                remaining_secs=0,
+                remaining_kbytes=0,
+            )
+
+    client = _ZeroKeyLifeClient(initial_tunnels=["vpn_ipsec"])
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.read_registry_tunnel_profile", lambda _n: None
+    )
+    monkeypatch.setattr("forticlient_ipsec_cli.system.get_vpn_adapter_status", lambda: None)
+
+    cfg = VpnConfig(connection_name="vpn_ipsec")
+    rc = cmd_up(
+        cfg,
+        no_prompt=True,
+        client=client,  # type: ignore[arg-type]
+        sleep_fn=lambda _s: None,
+        adapter_settle_polls=2,
+    )
+    out = capsys.readouterr().out
+
+    assert rc == 1
+    assert "VPN connected:" not in out
+    assert "did not finish establishing" in out

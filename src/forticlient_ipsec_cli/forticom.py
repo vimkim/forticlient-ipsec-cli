@@ -31,7 +31,7 @@ def _has_valid_key_life(key_life: tuple[int, int] | None) -> bool:
     if key_life is None:
         return True
     remaining_secs, remaining_kbytes = key_life
-    return remaining_secs >= 0 or remaining_kbytes > 0
+    return remaining_secs > 0 or remaining_kbytes > 0
 
 
 def normalize_tunnel_list(raw: object) -> list[str]:

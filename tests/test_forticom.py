@@ -362,3 +362,32 @@ def test_connect_times_out_when_key_life_stays_negative() -> None:
 
     assert ok is False
     assert advise.disconnected is True
+
+
+def test_connect_waits_for_positive_key_life_past_zero_zero() -> None:
+    com = FakeComVpn(connected=False)
+    advise = FakeAdvise()
+    clock = FakeClock(step=0.2)
+    step = 0
+
+    def bind(obj: Any, sink: Any) -> FakeAdvise:
+        obj.sink = sink
+        return advise
+
+    def pump(_interval: float) -> None:
+        nonlocal step
+        step += 1
+        clock.advance()
+        if step == 1:
+            com.connected = True
+            com.idle = True
+            com.key_life = (0, 0)
+        elif step == 2:
+            com.key_life = (43199, 0)
+
+    client = FortiVpnComClient(com_obj=com, event_binder=bind, event_pumper=pump, clock=clock)
+    ok = client.connect("vpn_ipsec", timeout=10)
+
+    assert ok is True
+    assert step == 2
+    assert advise.disconnected is True
