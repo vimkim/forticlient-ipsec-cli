@@ -544,3 +544,45 @@ def test_cmd_up_fails_if_adapter_stays_disconnected_after_settle_polls(
     assert "VPN connected:" not in out
     assert "did not finish establishing" in out
     assert sleeps == [0.1, 0.1]
+
+
+def test_cmd_doctor_warns_on_invisible_chars_in_env_without_leaking_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fc_dir = tmp_path / "FortiClient"
+    fc_dir.mkdir()
+    (fc_dir / "fccomintdll.dll").write_text("", encoding="utf-8")
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "VPN_GATEWAY=vpn.example.com\nPRESHARED_KEY=supersecretpsk\u200b\n",
+        encoding="utf-8",
+    )
+
+    client = _FakeOnboardingClient(initial_tunnels=["vpn_ipsec"])
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.get_forticlient_version", lambda _dir: "7.4.3.6002"
+    )
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.get_service_info",
+        lambda _name="FA_Scheduler": {"Status": "Running", "StartType": "Automatic"},
+    )
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.read_registry_tunnel_profile",
+        lambda _n: None,
+    )
+    monkeypatch.setattr("forticlient_ipsec_cli.system.get_vpn_adapter_status", lambda: None)
+    monkeypatch.setattr("forticlient_ipsec_cli.system.get_forticlient_processes", lambda: [])
+    monkeypatch.setattr(
+        "forticlient_ipsec_cli.system.socket.getaddrinfo",
+        lambda *_args, **_kwargs: [(0, 0, 0, "", ("192.0.2.1", 500))],
+    )
+
+    cfg = VpnConfig(connection_name="vpn_ipsec", gateway="vpn.example.com", forticlient_dir=fc_dir)
+    rc = cmd_doctor(cfg, env_file, client=client)  # type: ignore[arg-type]
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert "[WARN]" in out
+    assert "PRESHARED_KEY" in out
+    assert "U+200B" in out
+    assert "supersecretpsk" not in out

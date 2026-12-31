@@ -9,7 +9,12 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from forticlient_ipsec_cli.config import DEFAULT_FORTICLIENT_DIR, ConfigError
+from forticlient_ipsec_cli.config import (
+    DEFAULT_FORTICLIENT_DIR,
+    ConfigError,
+    find_invisible_chars,
+    strip_invisible_chars,
+)
 
 _SAFE_BARE_RE = re.compile(r"^[A-Za-z0-9_./:@+-]+$")
 _TRUE_VALUES = {"1", "true", "yes", "on", "y"}
@@ -261,7 +266,7 @@ def _detect_default_mode(existing: Mapping[str, str]) -> str:
 
 def normalize_mode_values(values: Mapping[str, str], mode: str) -> dict[str, str]:
     """Return a copy of `values` with mutually exclusive onboarding keys cleared."""
-    result = dict(values)
+    result = {key: strip_invisible_chars(val) for key, val in values.items()}
     if result.get("VPN_PROFILE_FILE"):
         result["VPN_PROFILE_FILE"] = _strip_wrapping_quotes(result["VPN_PROFILE_FILE"])
 
@@ -291,6 +296,12 @@ def validate_env_values(values: Mapping[str, str], mode: str) -> tuple[list[str]
     for key, val in values.items():
         if "\r" in val or "\n" in val:
             errors.append(f"{key} cannot contain newline characters.")
+        codes = find_invisible_chars(val)
+        if codes:
+            warnings.append(
+                f"{key} contains invisible Unicode character(s): {', '.join(codes)} "
+                "(removed on save)."
+            )
 
     conn_name = values.get("VPN_CONNECTION_NAME", "").strip()
     if not conn_name:
@@ -360,7 +371,8 @@ def save_env_file(
     extra_values: Mapping[str, str] | None = None,
 ) -> None:
     """Render and write `.env` content to `target_path` using UTF-8 and LF newlines."""
-    rendered = render_env_file(values, extra_values=extra_values)
+    sanitized = {key: strip_invisible_chars(val) for key, val in values.items()}
+    rendered = render_env_file(sanitized, extra_values=extra_values)
     target_path.parent.mkdir(parents=True, exist_ok=True)
     target_path.write_text(rendered, encoding="utf-8", newline="\n")
 
@@ -378,7 +390,12 @@ def _prompt_text(
     shown = current or default
     while True:
         suffix = f" [{shown}]" if shown else ""
-        raw = input_fn(f"{label}{suffix}: ").strip()
+        raw = input_fn(f"{label}{suffix}: ")
+        codes = find_invisible_chars(raw)
+        if codes:
+            print_fn(f"  Removed invisible Unicode character(s) ({', '.join(codes)}) from {label}.")
+            raw = strip_invisible_chars(raw)
+        raw = raw.strip()
         if raw == "":
             value = current or default
             if required and not value:
@@ -407,6 +424,10 @@ def _prompt_secret(
     while True:
         hint = " [Enter to keep current]" if current else ""
         raw = secret_fn(f"{label}{hint}: ")
+        codes = find_invisible_chars(raw)
+        if codes:
+            print_fn(f"  Removed invisible Unicode character(s) ({', '.join(codes)}) from {label}.")
+            raw = strip_invisible_chars(raw)
         if raw == "":
             if current:
                 return current

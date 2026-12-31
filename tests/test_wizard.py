@@ -17,8 +17,10 @@ from forticlient_ipsec_cli.config import (
 from forticlient_ipsec_cli.wizard import (
     apply_cli_config,
     format_dotenv_value,
+    normalize_mode_values,
     render_env_file,
     run_init_wizard,
+    save_env_file,
     validate_env_values,
 )
 
@@ -627,3 +629,29 @@ def test_apply_cli_config_conflicts_clear_validation_and_import(tmp_path: Path) 
     raw = dotenv_values(target, interpolate=False)
     assert raw["VPN_USERNAME"] == ""
     assert raw["VPN_PASSWORD"] == ""
+
+
+def test_invisible_chars_warned_in_validation_and_stripped_on_save(tmp_path: Path) -> None:
+    dirty = {
+        "VPN_CONNECTION_NAME": "vpn_ipsec",
+        "VPN_GATEWAY": "vpn.example.com",
+        "PRESHARED_KEY": "secretpskvalue\u200b",
+        "VPN_USERNAME": "alice",
+        "VPN_PASSWORD": "\ufeffpw123",
+    }
+
+    errors, warnings = validate_env_values(dirty, "1")
+    assert errors == []
+    assert any("PRESHARED_KEY" in w and "U+200B" in w for w in warnings)
+    assert any("VPN_PASSWORD" in w and "U+FEFF" in w for w in warnings)
+    assert all("secretpskvalue" not in w and "pw123" not in w for w in warnings)
+
+    normalized = normalize_mode_values(dirty, "1")
+    assert normalized["PRESHARED_KEY"] == "secretpskvalue"
+    assert normalized["VPN_PASSWORD"] == "pw123"
+
+    target = tmp_path / ".env"
+    save_env_file(target, dirty)
+    saved = dotenv_values(target, interpolate=False)
+    assert saved["PRESHARED_KEY"] == "secretpskvalue"
+    assert saved["VPN_PASSWORD"] == "pw123"

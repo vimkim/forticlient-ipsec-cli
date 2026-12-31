@@ -18,7 +18,7 @@ from typing import Any
 
 from dotenv import dotenv_values
 
-from forticlient_ipsec_cli.config import VpnConfig, get_user_env_path
+from forticlient_ipsec_cli.config import VpnConfig, find_invisible_chars, get_user_env_path
 from forticlient_ipsec_cli.forticom import FortiComError, FortiVpnComClient, TunnelStatus
 from forticlient_ipsec_cli.profile import (
     RegistryTunnelProfile,
@@ -348,6 +348,16 @@ def cmd_doctor(
             f"VPN_USERNAME={'set' if has_user else 'prompt'}, "
             f"VPN_PASSWORD={'set' if has_pass else 'prompt'}"
         )
+        for key, raw_val in values.items():
+            if raw_val is None:
+                continue
+            codes = find_invisible_chars(raw_val)
+            if codes:
+                print(
+                    f"[WARN] Env file {env_file}: {key} contains invisible Unicode "
+                    f"character(s) ({', '.join(codes)}); stripped at runtime - "
+                    "re-save .env and run `just setup-import` to clean it."
+                )
     elif in_com:
         print(
             f"[WARN] Env file {env_file}: missing (optional when `{target}` exists in FortiClient; "

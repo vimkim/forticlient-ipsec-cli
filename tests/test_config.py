@@ -10,8 +10,10 @@ from forticlient_ipsec_cli.config import (
     APP_CONFIG_DIR_NAME,
     DEFAULT_FORTICLIENT_DIR,
     ConfigError,
+    find_invisible_chars,
     load_config,
     resolve_env_file,
+    strip_invisible_chars,
 )
 
 
@@ -212,3 +214,31 @@ def test_load_config_preserves_literal_dollar_brace_values(
     cfg = load_config(env_file)
     assert cfg.preshared_key == "abc${FOO}xyz"
     assert cfg.password == "pw${BAR:-def}"
+
+
+def test_invisible_char_helpers_and_load_config_sanitization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_vpn_env(monkeypatch)
+    assert find_invisible_chars("plain") == []
+    assert find_invisible_chars("\ufeffabc\u200b\u200b\u200d") == ["U+200B", "U+200D", "U+FEFF"]
+    assert strip_invisible_chars("\ufeffabc\u200bdef\u2060") == "abcdef"
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "VPN_GATEWAY=\ufeffvpn.example.com\u200b",
+                "PRESHARED_KEY=clean-psk-value\u200b",
+                "VPN_USERNAME=\u200balice",
+                "VPN_PASSWORD=secret\u200c",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    cfg = load_config(env_file)
+    assert cfg.gateway == "vpn.example.com"
+    assert cfg.preshared_key == "clean-psk-value"
+    assert cfg.username == "alice"
+    assert cfg.password == "secret"

@@ -13,6 +13,29 @@ _TRUE_VALUES = {"1", "true", "yes", "on"}
 _FALSE_VALUES = {"0", "false", "no", "off"}
 APP_CONFIG_DIR_NAME = "forticlient-ipsec-cli"
 DEFAULT_FORTICLIENT_DIR = Path(r"C:\Program Files\Fortinet\FortiClient")
+INVISIBLE_CHARS = frozenset(
+    {
+        "\u200b",  # ZERO WIDTH SPACE
+        "\u200c",  # ZERO WIDTH NON-JOINER
+        "\u200d",  # ZERO WIDTH JOINER
+        "\u200e",  # LEFT-TO-RIGHT MARK
+        "\u200f",  # RIGHT-TO-LEFT MARK
+        "\u2060",  # WORD JOINER
+        "\ufeff",  # ZERO WIDTH NO-BREAK SPACE / BOM
+    }
+)
+
+
+def find_invisible_chars(value: str) -> list[str]:
+    """Return sorted unique `U+XXXX` codepoints for invisible format chars in `value`."""
+    return sorted({f"U+{ord(ch):04X}" for ch in value if ch in INVISIBLE_CHARS})
+
+
+def strip_invisible_chars(value: str) -> str:
+    """Remove invisible zero-width/BOM/directional copy-paste characters from `value`."""
+    if not any(ch in INVISIBLE_CHARS for ch in value):
+        return value
+    return "".join(ch for ch in value if ch not in INVISIBLE_CHARS)
 
 
 class ConfigError(RuntimeError):
@@ -53,8 +76,10 @@ class VpnConfig:
 def _first_non_empty(env: Mapping[str, str], *keys: str) -> str | None:
     for key in keys:
         value = env.get(key)
-        if value is not None and value.strip() != "":
-            return value.strip()
+        if value is not None:
+            cleaned = strip_invisible_chars(value).strip()
+            if cleaned != "":
+                return cleaned
     return None
 
 
